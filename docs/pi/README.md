@@ -225,8 +225,11 @@ node** on the dashboard: the Pi scans, locks to the strongest node broadcasting
 your network's name, and reconnects, which takes about a minute. It prefers a
 5 GHz node at -75 dBm or better over any 2.4 GHz one, because 2.4 GHz always
 reads stronger and on the Pi it shares the radio with the Bluetooth speaker.
-The recovery step re-picks the same way, so a locked node that disappears does
-not strand the Pi.
+When the Pi lands on 2.4 GHz, for example after a router swap, it looks for a
+usable 5 GHz node at start and every hour and moves there by itself. If the new
+node does not reach the router, it goes back to the old one.
+The recovery step picks another node, so a locked node that disappears does not
+strand the Pi. While a reboot is not allowed, the recovery steps start over.
 
 WiFi power save stays on. Turning it off is the usual remedy for Pi WiFi
 drops and costs a fraction of a watt. Leave it on until an incident file points
