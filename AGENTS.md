@@ -412,3 +412,19 @@ learnings here (e.g. via /ce-compound). Keep entries terse; cite code paths.
   the deterrent played into the headphone jack for 3.5 days. Dashboard API
   is HTTPS on 8443 (8000 serves only the CA page); curl `doggypi.local` from
   the Mac stalls on IPv6, so use the IP.
+- **2026-12-26 — Keep the Pi on 5 GHz; its 2.4 GHz link connects and then
+  carries no traffic.** Three of three logged fresh joins to the router's
+  2.4 GHz node got an address but the router did not answer until a radio
+  toggle (the Dec 25 outage was one), each today followed by
+  `WNM: Preferred List Available` (the router steering clients away, likely
+  cause, unproven). Loss was 7-10% on 2.4 GHz and 0% on 5 GHz. The Nov 10
+  router swap had put the auto-lock on 2.4 GHz, so `move_to_5ghz` in
+  `scripts/netwatch.sh` now moves off it at start and hourly, undoes a move
+  that does not reach the gateway, and an outage re-pick skips the locked
+  node. **Never `nmcli connection modify --temporary` on a netplan profile:**
+  saving it afterwards made NetworkManager 1.52 delete the profile
+  (`connection-removed`) and only a reboot brought WiFi back. Stub tests
+  cannot catch that. Test WiFi changes on the Pi with an undo armed first:
+  `systemd-run --on-active=240` that restores the released script and
+  reboots, cancelled once the new version is confirmed. `GET /api/speaker`
+  reports the speaker set in `doggy-bt.service`; null means none or unknown.
