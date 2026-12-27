@@ -25,6 +25,9 @@ class EventRecord:
     strikes: int = 1
     taken: list[str] = field(default_factory=list)
     outcome_at: float | None = None
+    # Where the animal was, as fractions of the picture [x1, y1, x2, y2].
+    box: list[float] | None = None
+    not_dog: bool = False  # the user said this visit was a false alarm
 
 
 def dump_line(record: EventRecord) -> str:
@@ -66,6 +69,8 @@ def _parse_line(line: str, event_dir: Path) -> tuple[EventRecord | None, bool]:
             strikes=int(obj.get("strikes") or 1),
             taken=list(obj.get("taken") or []),
             outcome_at=obj.get("outcome_at"),
+            box=obj.get("box"),
+            not_dog=bool(obj.get("not_dog")),
         )
         return record, backfilled
     except (json.JSONDecodeError, KeyError, ValueError):

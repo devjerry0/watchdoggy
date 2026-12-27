@@ -69,3 +69,27 @@ def test_keep_detection_dataset_capture_lowers_floor_for_watched_classes():
     assert keep_detection("dog", DATASET_FLOOR - 0.01, cfg) is False
     # Inventory bar unaffected by capture.
     assert keep_detection("cup", 0.35, cfg) is False
+
+
+def test_a_crashed_model_is_reported_until_it_answers_again(monkeypatch):
+    # "No dog" from a detector that crashed must not read as a checked picture.
+    from concurrent.futures import Future
+    from types import SimpleNamespace
+
+    from doggy.core.runtime import RuntimeSettings
+    from doggy.vision.detector import YoloDetector
+
+    def pool(outcome):
+        done = Future()
+        if isinstance(outcome, Exception):
+            done.set_exception(outcome)
+        else:
+            done.set_result(outcome)
+        return SimpleNamespace(submit=lambda *a: done, shutdown=lambda **k: None)
+
+    pools = iter([pool(RuntimeError("the child died")), pool([("dog", 0.9, (0, 0, 1, 1))])])
+    monkeypatch.setattr(YoloDetector, "_start_pool", lambda self: next(pools))
+    detector = YoloDetector("model", RuntimeSettings(TunableSettings()), device="cpu")
+    frame = np.zeros((2, 2, 3), np.uint8)
+    assert detector.detect(frame) == [] and detector.failing
+    assert [d.label for d in detector.detect(frame)] == ["dog"] and not detector.failing

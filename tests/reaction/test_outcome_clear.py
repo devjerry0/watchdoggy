@@ -124,3 +124,24 @@ def test_new_fire_finalizes_previous_incident_as_not_cleared(tmp_path):
     w.on_frame(_analysis([]), 43.5, _cfg())          # 2.5s clear: finalize
     recs = {rec.id: rec for rec in store.list()}
     assert recs[second.id].clear_seconds == pytest.approx(1.0)
+
+
+def test_a_failed_check_during_a_visit_leaves_it_without_an_outcome(tmp_path):
+    # "Nothing found" from a detector that crashed is no proof the dog left.
+    store = EventStore(tmp_path, 100, 0)
+    w = OutcomeWatcher(store, _gate(), FakeAlerter(), _runtime(), clock=lambda: 2000.0)
+    first = store.add(_img(), 0.9, 1.0, 1000.0, 10.0)
+    apple = Detection("apple", 0.9, (0, 0, 5, 5))
+    for t in (8.0, 9.0):
+        w.on_frame(_analysis([], [apple]), t, _cfg())
+    w.on_dog_caught(DogCaught(first, _img(), 10.0))
+    w.on_unchecked()
+    for t in (41.0, 44.0):
+        w.on_frame(_analysis([]), t, _cfg())
+    assert store.get(first.id).outcome_at is None
+    second = store.add(_img(), 0.9, 1.0, 1100.0, 110.0)
+    w.on_dog_caught(DogCaught(second, _img(), 110.0))  # the next one counts again
+    for t in (112.0, 115.0):
+        w.on_frame(_analysis([]), t, _cfg())
+    assert store.get(second.id).clear_seconds == pytest.approx(2.0)
+    assert not store.get(second.id).taken  # nobody saw when the apple went

@@ -7,34 +7,54 @@ device current without you. Setup and deployment are in the
 
 ## Using the dashboard
 
-Open `http://<pi-host>:8000` from any device on your network.
+Open `http://<pi-host>:8000` from any device on your network. The app has four
+pages: Home, Label, Training and Settings. It follows the light or dark setting
+of your phone or computer.
 
-- The status pill shows Watching, Dog spotted, or Cooling down.
-- Draw the watch area by tapping corners around the counter on the live view,
-  then Save area.
-- Simple settings cover how sure it must be, how long the dog must linger,
-  the wait between reactions, the hourly cap, and Ignore people.
-- Advanced holds the detection-window and person-matching knobs. System shows
-  temperature, power, and speed.
-- The catch log shows each alarm with its clip; a one-tap "Not a dog" button
-  turns any false alarm straight into training data and a permanent exam
-  question.
-- **Label** is the annotation tool; **Training** is the training console,
-  including the software version, the auto-update toggle, and an Update now
-  button.
+![Home while a dog is at the counter, one visit, and the sensitivity settings](docs/phone.png)
 
-Soothing sounds loops your own calm audio, music or white noise, through the
-speaker while it watches. Upload tracks from the Soothing sounds card, up to
-1 GB in total, then turn it on. The deterrent always takes priority, so an
-alarm interrupts the music the moment a dog is confirmed and the loop resumes
-on its own a little later.
+**Home** shows the live picture and one large line that says what the device is
+doing, such as "On guard", "Dog at the counter" or "Snoozed". The color of that
+line changes with it, and the eyes in the letters look at the dog. If something
+needs you, such as a frozen camera, a speaker that is disconnected or a sound
+set to 0%, the line says so and tells you what to do. Below it you see:
 
-![Weekly activity report, per-sound deterrence rates, and the soothing schedule](docs/watch-panels.png)
+- How the last visit ended, and how many dogs were sent away in the last 7 days.
+- Every visit with a photo cropped to the dog. Open one for the photo, the clip,
+  a close-up, which sound played and how fast the dog left. **Not a dog** turns
+  a false alarm into training data and a permanent exam question, and takes the
+  visit out of the numbers.
+- The last 7 days as small photos, above the line when the dog was sent away
+  and below it when it was not.
 
-The dashboard shows a banner when the Bluetooth speaker is disconnected, because
-alarms then play where nobody hears them. Turn the speaker on and the Pi
-reconnects by itself. With **Notify this device** on, you also get a
-notification while the dashboard is open.
+**Snooze** keeps the device quiet for 15 minutes, 1 hour, until this evening or
+until tomorrow morning. Tap the live picture to see it full screen, with the watch area drawn on
+it and a button to talk through the speaker.
+
+**Settings** saves each change as you make it. The groups are:
+
+- **Dogs and sensitivity**: Careful, Balanced or Quick, with your last visits
+  shown so you can see which ones each level would have caught. The timing, the
+  hourly limit and Ignore people are here too.
+- **Sounds** and **Speaker and voice**: which sound plays and how loud.
+- **Schedule**: the days and hours it is on guard.
+- **Calm music**: your own calm audio or white noise, looped through the speaker
+  while it watches. Add tracks up to 1 GB in total. The deterrent always takes
+  priority, so an alarm interrupts the music the moment a dog is confirmed and
+  the loop resumes on its own a little later.
+- **Watch area**: drag the corners around the counter. The old area stays in use
+  until you save.
+- **Visits and alerts**: notifications, clips, how long visits are kept, and
+  downloading or deleting them.
+- **Device and WiFi**: temperature, power, the connection and software updates.
+
+Home says when the Bluetooth speaker is disconnected, because alarms then play
+where nobody hears them. Turn the speaker on and the Pi reconnects by itself.
+With **Notify this device** on, you also get a notification while the page is
+open.
+
+One page uses one live picture, and the Pi sends four at most. When a fifth page
+opens, the oldest one stops and says "Open to resume".
 
 ## HTTPS (for push-to-talk and notifications)
 
@@ -121,14 +141,16 @@ is a closed loop that lives on the appliance:
    **audits existing labels**: when both models strongly contradict a human
    verdict, the frame is flagged Disputed for re-review. Anything the jury is
    unsure about goes to the human.
-3. **Human labeling, only the disagreements.** The `/label` page is a fixed
-   stage with a filmstrip and filter chips: the Queue (what the jury couldn't
-   settle), Disputed (your own labels a model doubts come first), Auto (spot-check the machine's work; one tap overrules
-   forever), and Needs-boxes finders. Verdicts are one keystroke; a full box
-   editor handles frames needing hand-drawn truth, which then outranks every
-   model. In training, your labels count double the jury's.
+3. **Human labeling, only the disagreements.** The **Label** page asks
+   one question about one photo at a time. The list at the top picks which
+   photos: **To check** (what the jury couldn't settle), **Models disagree**
+   (your own labels a model doubts come first), **Boxes missing**, and
+   **Answered by the models** (spot-check the machine's work; one tap overrules
+   it forever). Each answer has a key: D, W, P, N, and S to skip. **Dog, wrong
+   box** opens the box editor. Boxes you draw outrank every model, and in
+   training your labels count double the jury's.
 
-   ![Label page: filter chips, the big model's boxes, filmstrip navigation, one-tap verdicts](docs/label.png)
+   ![Label page: one photo with the model's box, four answers and the photos that follow](docs/label.png)
 4. **Train.** Every two weeks (configurable), right after a labeling pass
    and only once at least 1,000 frames have been labeled since the last run
    (yours and the jury's together), the trainer sends one job to a Modal
@@ -225,8 +247,8 @@ big one: on this kitchen's exam the deployed small model caught 173 of 190
 dogs and stock yolo26x caught 96. The jury needs both models to agree, so a
 weak big model sends good frames to your queue and leaves dogs without boxes.
 
-The **Train labeler** button on the training page fine-tunes yolo26x on your
-kitchen. It never runs on a schedule.
+**Train the labeling model**, under **More to start** on the Training page,
+fine-tunes yolo26x on your kitchen. It never runs on a schedule.
 
 - **Data.** Every hand-labeled frame outside the exam, counted three times,
   plus 8,000 auto-labels both models agreed on, picked the same way each run.
@@ -254,43 +276,45 @@ kitchen. It never runs on a schedule.
   over this kitchen's 10,000-image epoch takes about 3.5 hours and costs
   about $9. The 3-epoch probe took 15 minutes in the cloud and cost $0.77.
 
-To check the whole path cheaply first, enter 3 at the epochs prompt.
+To check the whole path cheaply first, choose 3 rounds.
 
 **Rollback.** The stock model and its boxes stay on the volume. Delete the
 fine-tuned weights with
 `modal volume rm watchdoggy-train-3 pipeline/models/labeler.pt`, then press
-**Fetch ·x boxes now**. That pass reuses the stock boxes it already has
+**Label new photos with the models**. That pass reuses the stock boxes it already has
 (only frames added since the swap get labeled) and the jury re-judges the
 auto-labels with the stock model.
 
 ## The training console
 
-The `/training` page is the console: the live model's scorecard (scored at
-the threshold the detector runs with), dataset composition, real
-cloud spend against your credit allowance, an improvement chart across runs,
-the cloud run's stages and log streaming live while it works, recipe and
-schedule knobs, and every run's full report (threshold curves, gate
-comparison, robustness table, failure-mode slices).
+The **Training** page starts with how many dogs the model in use caught in its
+last test, scored at the threshold the detector runs with, beside the results of
+earlier versions. Below that are the stages of the run in progress, what the
+cloud has cost this month, how many photos there are, and a list of what
+happened. Open an entry for its full report: threshold curves, gate comparison,
+robustness table, failure-mode slices and the log.
 
-The knobs, with their defaults:
+The settings at the bottom, with their defaults:
 
 | Setting | Default | What it does |
 |---|---|---|
-| label every (h) | 168 (weekly) | How often the labeling pass runs |
-| labeling at (h) | 2 | Hour of day the labeling pass starts |
-| train every (h, after labeling) | 336 (two weeks) | Minimum gap between training runs; a run only starts right after a labeling pass |
-| min new labels (hand + auto) | 1000 | New labels needed since the last run before training starts |
-| blur/dark copies | auto | auto = 3 copies per frame under 3,000 labeled frames, none after; or all 3, 1 per frame, off |
-| batch | auto | auto = 128 (16 for a tiny first dataset) |
-| training gpu | auto | auto = L40S; labeling also uses L40S |
-| monthly credits ($) | 30 | Hard stop for cloud spend (see below) |
+| Train every | 14 days | Minimum gap between training runs; a run only starts right after a labeling pass |
+| Label new photos every | 7 days | How often the labeling pass runs |
+| Start labeling at | 2 am | Hour of day the labeling pass starts |
+| Train only with this many new labels | 1000 | New labels, by hand and by the jury, needed since the last run |
+| Free credit each month | $30 | Hard stop for cloud spend (see below) |
+| Rounds | 120 | How often a run goes through all photos |
+| Frozen layers | 10 | Layers that keep what they learned before |
+| Photos per step | Automatic | 128, or 16 for a tiny first dataset |
+| Altered copies | Automatic | Blurred, dark and shifted copies: 3 per photo under 3,000 labeled photos, none after |
+| Cloud computer | Automatic | L40S; labeling also uses L40S |
 
-![Training console: live model score, dataset composition, cloud budget, and the improvement chart](docs/training.png)
+![Training page: dogs caught in the last test, the run in progress, this month's cost and the history](docs/training.png)
 
 Billing is pulled straight from Modal and every run records its true cost.
 The monthly credits setting is a hard stop: once spend reaches it, or
 anything has been billed beyond credits, the trainer refuses to start cloud
-jobs and says so, both on the budget card and in the refused job's history
+jobs and says so, both beside this month's cost and in the refused job's history
 entry. Self-updates still run (they come from GitHub), and cloud
 jobs resume by themselves when the billing cycle resets.
 

@@ -1,6 +1,7 @@
 import random
 
 import numpy as np
+import pytest
 
 from doggy.core.config import Settings
 from doggy.core.runtime import RuntimeSettings
@@ -136,8 +137,95 @@ def test_pipeline_fires_for_dog_inside_zone(tmp_path):
     assert alerter.calls == 1
 
 
-def test_annotate_draws_zone_polygon():
-    from doggy.vision.annotate import annotate
-    frame = np.zeros((100, 100, 3), np.uint8)
-    out = annotate(frame, [], in_zone=[], zone_points=[(0.0, 0.0), (0.6, 0.0), (0.0, 0.6)])
-    assert (out != 0).any()   # the polygon outline/fill was drawn
+def _bare_pipeline(tmp_path, detector, **over):
+    settings = Settings(**over)
+    runtime = RuntimeSettings(settings.tunable())
+    store = EventStore(tmp_path, 10, 0)
+    clips = _clips(store, settings, runtime)
+    outcome = _outcome(store, runtime)
+    pipe = Pipeline(
+        settings=settings, analyzer=_analyzer(detector),
+        camera=FakeCamera([], loop=False), runtime=runtime, status=StatusStore(),
+        raw_buffer=FrameBuffer(), annotated_buffer=FrameBuffer(),
+        gate=FireGate(runtime), recorder=Recorder(store),
+        hub=_hub(FakeAlerter(), clips, store, outcome),
+        clip_service=clips, outcome=outcome, clock=lambda: 0.0,
+        rng=random.Random(0))
+    return pipe, store
+
+
+def test_picture_age_counts_from_the_camera_not_from_the_loop(tmp_path):
+    import time
+    pipe, _ = _bare_pipeline(tmp_path, StubDetector([]))
+    frame = np.zeros((40, 40, 3), np.uint8)
+    old = time.monotonic() - 60
+    pipe.run_once(frame, old)
+    assert pipe.annotated_buffer.age() < 5  # it waited for the model to load
+    pipe.run_once(frame, old)  # a frozen camera: the loop re-reads one frame
+    assert pipe.annotated_buffer.age() >= 60
+
+
+def test_picture_age_grows_while_the_detector_fails(tmp_path):
+    import time
+    detector = StubDetector([])
+    pipe, _ = _bare_pipeline(tmp_path, detector)
+    frame = np.zeros((40, 40, 3), np.uint8)
+    detector.failing = True
+    pipe.run_once(frame, time.monotonic())
+    assert pipe.annotated_buffer.get() is None  # nothing checked yet: starting up
+    unchecked = []
+    pipe.outcome.on_unchecked = lambda: unchecked.append(1)
+    pipe.run_once(frame, time.monotonic())
+    assert unchecked
+    detector.failing = False
+    for _ in range(2):
+        pipe.run_once(frame, time.monotonic() - 60)
+    detector.failing = True
+    pipe.run_once(frame, time.monotonic())  # fresh picture, nothing checked it
+    assert pipe.annotated_buffer.age() >= 60
+    detector.failing = False
+    pipe.run_once(frame, time.monotonic())
+    assert pipe.annotated_buffer.age() < 5
+
+
+def test_a_visit_that_starts_on_a_failed_check_gets_no_outcome(tmp_path):
+    dog = [Detection("dog", 0.9, (10, 20, 50, 100))]
+    detector = StubDetector([dog, dog, []])
+    pipe, store = _bare_pipeline(tmp_path, detector, confirm_seconds=0.0, window_m=2, window_n=3)
+    frame = np.zeros((200, 100, 3), np.uint8)
+    pipe.trigger.update = lambda *_: detector.failing  # the sound plays on that picture
+    pipe.run_once(frame)
+    detector.failing = True
+    pipe.run_once(frame)
+    detector.failing, detector.detect = False, lambda *_: []
+    for t in (1.0, 5.0):  # gone since when? Nobody saw
+        pipe.clock = lambda: t
+        pipe.run_once(frame)
+    assert store.list()[0].outcome_at is None and pipe.outcome._incident is None
+
+
+def test_status_says_how_long_the_hourly_limit_lasts(tmp_path):
+    pipe, _ = _bare_pipeline(tmp_path, StubDetector([]), max_fires_per_hour=1)
+    frame = np.zeros((40, 40, 3), np.uint8)
+    pipe.run_once(frame)
+    assert pipe.status.snapshot().limit_seconds == 0
+    pipe.gate.note_fire(0.0)
+    pipe.run_once(frame)
+    assert pipe.status.snapshot().limit_seconds == pytest.approx(3600)
+
+
+def test_the_dogs_place_is_saved_even_when_the_fire_frame_missed_it(tmp_path):
+    dog = [Detection("dog", 0.9, (10, 20, 50, 100))]
+    # Fires on the third frame, a flicker frame with no dog in it.
+    pipe, store = _bare_pipeline(tmp_path, StubDetector([dog, dog, []]),
+                                 confirm_seconds=0.0, window_m=2, window_n=3)
+    frame = np.zeros((200, 100, 3), np.uint8)
+    pipe.run_once(frame)
+    assert pipe.status.snapshot().dog_box == [0.1, 0.1, 0.5, 0.5]
+    for _ in range(5):
+        if not store.list():
+            pipe.run_once(frame)
+    assert store.list()[0].box == [0.1, 0.1, 0.5, 0.5]
+    assert EventStore(tmp_path, 10, 0).list()[0].box == [0.1, 0.1, 0.5, 0.5]
+    pipe.run_once(frame)
+    assert pipe.status.snapshot().dog_box is None

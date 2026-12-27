@@ -35,6 +35,15 @@ class FireGate:
         self._prune(now)
         return len(self._fires)
 
+    def limit_remaining(self, now: float) -> float | None:
+        """Seconds until the hourly limit lets a sound through again. 0 when
+        it isn't reached; None when the limit is 0, so waiting won't help."""
+        cap = self._runtime.get().max_fires_per_hour
+        over = self.fires_last_hour(now) - cap
+        if cap <= 0:
+            return None
+        return 0.0 if over < 0 else self._fires[over] + _HOUR - now
+
     def snooze(self, seconds: float, now: float) -> None:
         self._snooze_until = now + seconds
 

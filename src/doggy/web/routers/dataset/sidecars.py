@@ -9,10 +9,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator
 
 from fastapi import HTTPException
 from fastapi import status as http_status
+
+from doggy.web.sidecar_index import SidecarIndex
 
 # Human verdicts the review page can attach to a sample. "dog" = a real dog is
 # present (a person may be too); "person" = person but no dog (the false-alarm
@@ -37,6 +42,9 @@ FRAME_FILTERS = {"unlabeled", "auto", "disputed", "dog", "dog_mixed",
 # Mirrors kitchen_training.config.VAL_FRACTION_MOD: a frame's stem hash
 # assigns it to the held-out exam forever. Keep the two in sync.
 VAL_FRACTION_MOD = 4
+# A visit the user called a false alarm: these frames are always exam frames
+# (is_exam below, kitchen_training.build._split).
+MARKED = "user_marked_fp"
 NANO_FALLBACK_CONF = 0.45  # mirrors training's PRELABEL_CONF fallback rule
 
 
@@ -68,6 +76,26 @@ def sidecar_or_404(dataset_dir: str, name: str) -> tuple[str, Path]:
     return safe, side
 
 
+_writing = threading.Lock()
+
+
+@contextmanager
+def editing(side: Path, index: SidecarIndex) -> Iterator[dict]:
+    """Read a sidecar, let the caller change it, write it back if it changed.
+    One edit at a time: a cloud pass applying results must not write back
+    over an answer given in between. Nothing is written when the caller
+    raises. The index is told, because an in-place write doesn't move the
+    directory's mtime."""
+    with _writing:
+        raw = side.read_text()
+        meta = json.loads(raw)
+        yield meta
+        changed = json.dumps(meta)
+        if changed != raw:
+            side.write_text(changed)
+            index.upsert(side.stem)
+
+
 def reason_priority(meta: dict) -> int:
     return min((REASON_PRIORITY.get(r, UNKNOWN_REASON_PRIORITY)
                 for r in meta.get("reasons", [])),
@@ -96,10 +124,18 @@ def is_exam(stem: str, verdict: str | None, meta: dict) -> bool:
     Auto labels never sit here."""
     if not verdict or verdict == "skip":
         return False
-    if "user_marked_fp" in meta.get("reasons", []):
+    if MARKED in meta.get("reasons", []):
         return True
     return int(hashlib.sha1(stem.encode()).hexdigest(),
                16) % VAL_FRACTION_MOD == 0
+
+
+def false_alarms(rows: list[tuple[str, dict]]) -> set[str]:
+    """The visits whose photo says "Not a dog". Before Dec 2026 only the photo
+    remembered that tap."""
+    return {meta["event_id"] for _, meta in rows
+            if meta.get("event_id") and MARKED in meta.get("reasons", [])
+            and meta.get("human_label") not in ("dog", "dog_mixed")}
 
 
 def matches(name: str, verdict: str | None, meta: dict, stem: str = "") -> bool:

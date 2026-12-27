@@ -11,7 +11,7 @@ def test_label_with_hand_boxes_persists_and_lists(tmp_path):
         "name": "sample_1", "verdict": "dog",
         "boxes": [{"label": "dog", "box": [10, 20, 110, 120]},
                   {"label": "person", "box": [200.4, 5, 260, 400]}]})
-    assert r.json() == {"ok": True}
+    assert r.json()["ok"] is True
     meta = json.loads((ddir / "sample_1.json").read_text())
     assert meta["human_label"] == "dog"
     assert meta["human_boxes"] == [{"label": "dog", "box": [10, 20, 110, 120]},
@@ -37,18 +37,19 @@ def test_label_rejects_malformed_boxes(tmp_path):
     assert "human_boxes" not in json.loads((ddir / "sample_1.json").read_text())
 
 
-def test_undo_keeps_hand_boxes(tmp_path):
+def test_undoing_a_later_answer_keeps_hand_boxes(tmp_path):
     c, _, ddir = _client(tmp_path)
     _seed_sample(ddir, "sample_1", ["fire"], 100)
     c.post("/api/dataset/label", json={
         "name": "sample_1", "verdict": "dog",
         "boxes": [{"label": "dog", "box": [1, 2, 3, 4]}]})
-    c.post("/api/dataset/label", json={"name": "sample_1", "verdict": "clear"})
+    at = c.post("/api/dataset/label", json={
+        "name": "sample_1", "verdict": "empty"}).json()["labeled_at"]
+    assert "human_boxes" not in json.loads((ddir / "sample_1.json").read_text())
+    c.post("/api/dataset/label", json={
+        "name": "sample_1", "verdict": "undo", "labeled_at": at})
     meta = json.loads((ddir / "sample_1.json").read_text())
-    assert "human_label" not in meta          # back in the queue...
-    assert meta["human_boxes"]                # ...but the drawing work survives
-    nxt = c.get("/api/dataset/next").json()["sample"]
-    assert nxt["name"] == "sample_1" and nxt["human_boxes"]
+    assert meta["human_label"] == "dog" and meta["human_boxes"]
 
 
 def test_prelabels_merge_into_sidecar_and_payloads(tmp_path):

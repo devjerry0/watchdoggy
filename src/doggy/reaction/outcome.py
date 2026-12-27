@@ -55,6 +55,14 @@ class OutcomeWatcher:
             "before": self._tracker.labels(),
         }
 
+    def on_unchecked(self) -> None:
+        """The detector failed on this picture. The dog may have left, or
+        taken something, unseen: this visit gets no outcome, and what was on
+        the counter before is forgotten."""
+        self._tracker = InventoryTracker()
+        if self._incident is not None:
+            self._incident["unseen"] = True
+
     def on_frame(self, analysis: FrameAnalysis, now: float,
                  cfg: TunableSettings) -> None:
         self._tracker.update([d.label for d in analysis.inventory])
@@ -91,6 +99,8 @@ class OutcomeWatcher:
         # The incident is cleared before the store write so a failing disk
         # (this runs on the detect thread) can't wedge the watcher.
         inc, self._incident = self._incident, None
+        if inc.get("unseen"):
+            return
         taken = sorted(inc["before"] - self._tracker.labels())
         try:
             self._store.attach_outcome(

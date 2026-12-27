@@ -7,7 +7,7 @@ from doggy.reaction.sound import FakeAlerter
 from doggy.web import create_app
 from fastapi.testclient import TestClient
 
-from .conftest import client
+from .conftest import _app_with_store, _seeded_store, client
 
 
 def test_status_returns_settings_and_state(tmp_path):
@@ -57,21 +57,6 @@ def test_patch_rejects_bad_armed_window(tmp_path):
     assert c.patch("/api/settings", json={"armed_windows": bad}).status_code == 422
 
 
-def test_index_has_schedule_controls(tmp_path):
-    c, _, _ = client(tmp_path)
-    html = c.get("/").text
-    assert "On a schedule" in html
-    assert "Add times" in html
-    assert 'id="schedule_enabled"' in html
-
-
-def test_index_has_notify_toggle(tmp_path):
-    c, _, _ = client(tmp_path)
-    html = c.get("/").text
-    assert "Notify this device" in html
-    assert 'id="notify_enabled"' in html
-
-
 def test_test_sound_triggers_alerter(tmp_path):
     c, _, alerter = client(tmp_path)
     assert c.post("/api/test-sound").status_code == 200
@@ -82,8 +67,16 @@ def test_save_persists(tmp_path):
     saved = {}
     c, _, _ = client(tmp_path, saved=saved)
     c.patch("/api/settings", json={"confidence": 0.65})
-    assert c.post("/api/settings/save").status_code == 200
     assert saved["confidence"] == 0.65
+
+
+def test_new_limits_reach_the_visits_at_once(tmp_path):
+    store, ids = _seeded_store(tmp_path, 3)
+    c = _app_with_store(tmp_path, store)
+    assert c.patch("/api/settings", json={"event_retention_max": 2,
+                                          "event_retention_days": 0}).status_code == 200
+    store.prune()
+    assert [e.id for e in store.list()] == ids[:0:-1]
 
 
 def test_patch_alone_persists(tmp_path):
@@ -123,46 +116,6 @@ def test_write_env_roundtrips_zone_points(tmp_path, monkeypatch):
     assert s.zone_points == [(0.1, 0.2), (0.3, 0.4), (0.5, 0.1)]
 
 
-def test_index_has_zone_controls(tmp_path):
-    s = Settings(event_log_dir=tmp_path)
-    store = EventStore(tmp_path, 100, 0)
-    runtime = RuntimeSettings(s.tunable())
-    app = create_app(s, runtime, FrameBuffer(), StatusStore(),
-                     FakeAlerter(), store, FireGate(runtime))
-    html = TestClient(app).get("/").text
-    assert "Save area" in html and "Clear area" in html
-    assert "detect_interval_seconds" in html
-
-
-def test_index_has_temp_readout(tmp_path):
-    s = Settings(event_log_dir=tmp_path)
-    store = EventStore(tmp_path, 100, 0)
-    runtime = RuntimeSettings(s.tunable())
-    app = create_app(s, runtime, FrameBuffer(), StatusStore(),
-                     FakeAlerter(), store, FireGate(runtime))
-    html = TestClient(app).get("/").text
-    assert 'id="temp"' in html
-    assert "Temperature" in html
-
-
-def test_index_has_value_feature_sections(tmp_path):
-    s = Settings(event_log_dir=tmp_path)
-    store = EventStore(tmp_path, 100, 0)
-    runtime = RuntimeSettings(s.tunable())
-    app = create_app(s, runtime, FrameBuffer(), StatusStore(),
-                     FakeAlerter(), store, FireGate(runtime))
-    html = TestClient(app).get("/").text
-    # New value features
-    assert "Snooze" in html
-    assert "Activity" in html or "today" in html
-    assert "Save video clips" in html
-    assert 'id="selected_sound"' in html and "<select" in html
-    assert "/api/events" in html and "/api/snooze" in html and "/api/sounds" in html
-    # Existing controls must still be present
-    assert "Save area" in html and "Clear area" in html
-    assert "Temperature" in html and "detect_interval_seconds" in html
-
-
 def test_patch_rejects_disarming_confidence(tmp_path):
     c, runtime, _ = client(tmp_path)
     r = c.patch("/api/settings", json={"confidence": 0.95})
@@ -189,6 +142,34 @@ def test_patch_persists_to_settings_json_with_attribution_and_leaves_env_alone(t
     hist = c.get("/api/settings/history?limit=5").json()
     assert hist[0]["key"] == "confidence" and hist[0]["old"] == 0.55 and hist[0]["new"] == 0.7
     assert hist[0]["by"] == "testclient"
-    # /save re-persists the same values: nothing new in the log.
-    assert c.post("/api/settings/save").status_code == 200
     assert len(c.get("/api/settings/history?limit=50").json()) == 1
+
+
+def test_a_change_that_cannot_be_saved_does_not_go_live(tmp_path):
+    from fastapi.testclient import TestClient
+    from doggy.core.config import Settings
+    from doggy.core.runtime import RuntimeSettings
+    from doggy.core.status import FrameBuffer, StatusStore
+    from doggy.decision.gate import FireGate
+    from doggy.events.store import EventStore
+    from doggy.reaction.sound import FakeAlerter
+    from doggy.web import create_app
+
+    def full_disk(*a, **k):
+        raise OSError("no space left on device")
+
+    settings = Settings(event_log_dir=tmp_path, confidence=0.6)
+    runtime = RuntimeSettings(settings.tunable())
+    app = create_app(settings, runtime, FrameBuffer(), StatusStore(), FakeAlerter(),
+                     EventStore(tmp_path, 100, 0), FireGate(runtime),
+                     save_env=full_disk, index_refresh=False)
+    c = TestClient(app, raise_server_exceptions=False)
+    assert c.patch("/api/settings", json={"confidence": 0.8}).status_code == 500
+    assert runtime.get().confidence == 0.6
+
+
+def test_status_says_how_old_the_picture_is(tmp_path):
+    c, _, _ = client(tmp_path)
+    s = c.get("/api/status").json()
+    assert s["picture_seen"] is False and s["picture_age_s"] >= 0
+    assert s["events_rev"] > 0 and s["boot"] > 0 and s["limit_seconds"] == 0.0

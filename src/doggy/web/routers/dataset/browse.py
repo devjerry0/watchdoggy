@@ -61,28 +61,33 @@ def _frame_row(stem: str, verdict: str | None, meta: dict) -> dict:
 def build_router(settings: Settings, index: SidecarIndex) -> APIRouter:
     router = APIRouter()
     # Derived aggregates, recomputed only when the index generation moves.
-    memo: dict = {"gen": -1, "stats": None, "counts": None}
+    # Replaced whole: two requests can overlap, and a reader must never see
+    # the new generation with the old (or no) numbers.
+    memo: dict = {"gen": -1}
 
-    def _refreshed(sidecars: list[tuple[str, dict]]) -> dict:
-        if memo["gen"] == index.generation:
-            return memo
+    def _refreshed(sidecars: list[tuple[str, dict]], gen: int) -> dict:
+        nonlocal memo
+        current = memo
+        if current["gen"] == gen:
+            return current
         lower_thread_priority(WEB_WORKER_NICE)  # 50k-row loops: never outrun NCNN
         by_reason: dict[str, int] = {}
         for _, meta in sidecars:
             for r in meta.get("reasons", []):
                 by_reason[r] = by_reason.get(r, 0) + 1
-        memo["gen"] = index.generation
-        memo["stats"] = {"samples": len(sidecars),
-                         "bytes": index.sample_bytes(),
-                         "cap_bytes": settings.dataset_cap_bytes,
-                         "by_reason": by_reason}
-        memo["counts"] = _chip_counts(sidecars)
-        return memo
+        fresh = {"gen": gen,
+                 "stats": {"samples": len(sidecars),
+                           "bytes": index.sample_bytes(),
+                           "cap_bytes": settings.dataset_cap_bytes,
+                           "by_reason": by_reason},
+                 "counts": _chip_counts(sidecars)}
+        memo = fresh
+        return fresh
 
     @router.get("/api/dataset")
     def api_dataset() -> JSONResponse:
         """Sample count, byte usage, and per-reason tallies for the dashboard."""
-        return JSONResponse(_refreshed(index.snapshot())["stats"])
+        return JSONResponse(_refreshed(*index.versioned())["stats"])
 
     @router.get("/api/dataset/frames")
     def api_frames(filter: str = "unlabeled") -> JSONResponse:
@@ -90,7 +95,7 @@ def build_router(settings: Settings, index: SidecarIndex) -> APIRouter:
         if filter not in FRAME_FILTERS:
             raise HTTPException(status_code=422,
                                 detail=f"filter must be one of {sorted(FRAME_FILTERS)}")
-        sidecars = index.snapshot()
+        sidecars, gen = index.versioned()
         keyed = []
         for stem, meta in sidecars:
             verdict = meta.get("human_label")
@@ -101,7 +106,7 @@ def build_router(settings: Settings, index: SidecarIndex) -> APIRouter:
         keyed.sort(key=lambda pair: pair[0])
         return JSONResponse(
             {"frames": [row for _, row in keyed[:FRAME_PAGE_LIMIT]],
-             "counts": _refreshed(sidecars)["counts"]})
+             "counts": _refreshed(sidecars, gen)["counts"]})
 
     @router.get("/api/dataset/sample/{name}")
     def api_sample(name: str) -> dict:

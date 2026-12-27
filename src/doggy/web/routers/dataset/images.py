@@ -1,6 +1,8 @@
 """Serving dataset frames and their filmstrip thumbnails."""
 from __future__ import annotations
 
+import os
+import threading
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
@@ -23,8 +25,13 @@ def _write_thumb(source: Path, thumb: Path) -> bool:
     small = cv2.resize(image, (THUMB_WIDTH, height),
                        interpolation=cv2.INTER_AREA)
     thumb.parent.mkdir(parents=True, exist_ok=True)
-    cv2.imwrite(str(thumb), small, [cv2.IMWRITE_JPEG_QUALITY,
-                                    THUMB_JPEG_QUALITY])
+    _, jpg = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY,
+                                          THUMB_JPEG_QUALITY])
+    # Two pages can ask for the same new thumbnail at once: move it into place
+    # whole, so neither serves a half-written file.
+    tmp = thumb.with_name(f".{thumb.name}.{threading.get_ident()}.tmp")
+    tmp.write_bytes(jpg.tobytes())
+    os.replace(tmp, thumb)
     return True
 
 

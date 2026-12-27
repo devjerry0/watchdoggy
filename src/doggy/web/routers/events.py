@@ -10,6 +10,7 @@ from fastapi import status as http_status
 from fastapi.responses import FileResponse, Response
 
 from doggy.core.config import Settings
+from doggy.events.report import deterred
 from doggy.events.store import EventRecord, EventStore
 
 
@@ -37,6 +38,10 @@ def _event_dict(record: EventRecord) -> dict:
         "clear_seconds": record.clear_seconds,
         "strikes": record.strikes,
         "taken": record.taken,
+        "outcome_at": record.outcome_at,
+        "sent_away": deterred(record),
+        "not_dog": record.not_dog,
+        "box": record.box,
         "age_seconds": age,
     }
 

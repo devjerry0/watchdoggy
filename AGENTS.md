@@ -100,7 +100,7 @@ learnings here (e.g. via /ce-compound). Keep entries terse; cite code paths.
   serve()'s uvicorn threads inline. `api_frames` still walks all sidecars
   per call (~10-15% while the label page fetches, now at nice 10).
   Live view: `MjpegFanout` encodes each frame once for all viewers and caps
-  concurrent streams at 4 (503 + dashboard hint beyond that).
+  concurrent streams at 4 (the oldest viewer is dropped for a new one).
 - **2026-09-12 — "The model isn't catching" was the THRESHOLD, not the
   model.** `DOGGY_CONFIDENCE` had been slid to 0.95 (persisted in .env);
   real dogs score 0.6-0.9 through the NCNN export, so 1,745 sightings in 3
@@ -399,7 +399,7 @@ learnings here (e.g. via /ce-compound). Keep entries terse; cite code paths.
   `brcmfmac_cyw` helper first) -> reboot, and names the step the network came
   back after. It auto-locks the NM profile's BSSID to the current node
   (`nmcli connection modify` persists into `/etc/netplan/90-NM-*.yaml`). The
-  dashboard's "Re-pick WiFi node" (`web/routers/wifi.py`) only drops
+  dashboard's "Find a better connection" (`web/routers/wifi.py`) only drops
   `wifi-repick.request` in the app dir (the web user can't change NM
   profiles); netwatch scans and pins the strongest 5 GHz node at >= -75 dBm
   (2.4 GHz always reads stronger and shares the radio with the BT speaker).
@@ -428,3 +428,24 @@ learnings here (e.g. via /ce-compound). Keep entries terse; cite code paths.
   `systemd-run --on-active=240` that restores the released script and
   reboots, cancelled once the new version is confirmed. `GET /api/speaker`
   reports the speaker set in `doggy-bt.service`; null means none or unknown.
+- **2026-12-26 — The app is one page without a build step (`web/static/`).**
+  `index.html` + `app.css` + ES modules in `js/`, no CDN (the Pi is offline).
+  `js/state.js` turns `/api/status` into the one state the page shows; it is
+  pure and `tests/web/test_state_js.py` runs it in Node. An open page reloads
+  itself when `boot` in the status changes, so an update reaches old tabs.
+- **2026-12-26 — Safari never closes an MJPEG `<img>`.** Removing or replacing
+  `src` leaves the stream open, so moving between pages used up all four slots
+  and every open stream costs detector time. `js/live.js` reads
+  `/stream.mjpg?raw=1` with `fetch` and aborts it. `raw=1` sends the same bytes
+  as `application/octet-stream`, because WebKit takes a multipart response
+  apart before `fetch` can read it, and each part carries `Content-Length`.
+  Keep ONE live picture per page (`showPicture`), and check stream changes in
+  WebKit as well as Chromium (`GET /api/status` does not show the viewers).
+- **2026-12-26 — Browser behavior the settings and live view depend on.** A
+  time field fires `change` after every typed digit, so a save must leave the
+  field alone (`changeWindow` in `js/settings.js`); redrawing it
+  saved half-typed times. Settings saves run one after another (`inTurn`),
+  because each one sends a whole list built from the last answer. A browser
+  refuses full screen on a `<dialog>`, and full screen on `<html>` paints the
+  page over the open dialog, so `js/live.js` uses a child of it (`#fall`).
+- **2026-12-26 — Docs pictures show a drawn kitchen.** The repo is public. Any new screenshot needs drawn or invented pictures.

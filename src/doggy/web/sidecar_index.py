@@ -30,6 +30,7 @@ import os
 import threading
 import time
 from pathlib import Path
+from typing import Callable
 # Bound at import: tests that fake ``threading.Thread`` to run serve()'s
 # uvicorn threads inline must not run this daemon's loop on their thread.
 from threading import Thread as _Thread
@@ -85,19 +86,20 @@ class SidecarIndex:
 
     # -- background refresher ---------------------------------------------
 
-    def start(self) -> None:
+    def start(self, ready: Callable[[list[tuple[str, dict]]], None] | None = None) -> None:
         """Warm the index and keep the daily full re-stat off request
-        threads: a daemon thread at BACKGROUND_NICE does both."""
+        threads: a daemon thread at BACKGROUND_NICE does both. ``ready`` gets
+        the first complete snapshot, on that thread."""
         if self._refresher is not None:
             return
-        self._refresher = _Thread(target=self._refresh_loop,
+        self._refresher = _Thread(target=self._refresh_loop, args=(ready,),
                                   name="sidecar-index", daemon=True)
         self._refresher.start()
 
     def stop(self) -> None:
         self._stop.set()
 
-    def _refresh_loop(self) -> None:
+    def _refresh_loop(self, ready: Callable[[list[tuple[str, dict]]], None] | None = None) -> None:
         lower_thread_priority(BACKGROUND_NICE)
         while not self._stop.is_set():
             with self._lock:
@@ -113,6 +115,12 @@ class SidecarIndex:
                 finally:
                     with self._lock:
                         self._building = False
+                if ready and not self._dirty:
+                    try:
+                        ready(self.snapshot())
+                    except Exception:
+                        logging.getLogger("doggy").exception("sidecar index: the first-snapshot task failed")
+                    ready = None
             self._stop.wait(_REFRESH_POLL_SECONDS)
 
     def _run_full_scan(self) -> None:
@@ -145,9 +153,16 @@ class SidecarIndex:
 
     def snapshot(self) -> list[tuple[str, dict]]:
         """(stem, meta) for every parseable sidecar, sorted by stem."""
+        return self.versioned()[0]
+
+    def versioned(self) -> tuple[list[tuple[str, dict]], int]:
+        """The snapshot with ITS generation, for callers that cache numbers
+        made from it: reading the two apart can file old rows under a new
+        generation."""
         with self._lock:
             if self._building:
-                return self._snapshot  # refresher is mid-build: don't double it
+                # refresher is mid-build: don't double it
+                return self._snapshot, self._generation
             dir_mtime = self._dir_mtime()
             full_due = (self._dirty or time.monotonic() - self._full_scanned_at
                         >= _FULL_RESCAN_SECONDS)
@@ -164,7 +179,7 @@ class SidecarIndex:
             # Record the mtime seen BEFORE the work: a file landing mid-way
             # moves it again and forces the next call to sync.
             self._dir_mtime_ns = dir_mtime
-            return self._snapshot
+            return self._snapshot, self._generation
 
     def sample_bytes(self) -> int:
         """Total size of every sample_* file (frames + sidecars; thumbs live in

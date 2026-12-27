@@ -35,6 +35,12 @@ _FPS_DECIMALS = 1
 _FPS_EMA_ALPHA = 0.2  # ~10-iteration memory for the smoothed FPS
 
 
+def _fractions(box: tuple[int, int, int, int], shape: tuple[int, ...]) -> list[float]:
+    h, w = shape[0], shape[1]
+    return [round(min(1.0, max(0.0, v / size)), 3)
+            for v, size in zip(box, (w, h, w, h))]
+
+
 class Pipeline:
     def __init__(self, *, settings: Settings, analyzer: DetectionAnalyzer, camera: Camera,
                  runtime: RuntimeSettings, status: StatusStore,
@@ -67,22 +73,37 @@ class Pipeline:
         self.pacer = Pacer(clock=clock)
         self.governor = ThermalGovernor()
         self.power = PowerMonitor(clock=clock)
+        # Last place a triggering animal was seen: the fire edge can land on a
+        # flicker frame that has none.
+        self._last_box: list[float] | None = None
 
-    def run_once(self, frame: np.ndarray) -> bool:
-        """Process a single frame: detect, annotate, trigger, maybe fire."""
+    def run_once(self, frame: np.ndarray, at: float | None = None) -> bool:
+        """Process a single frame: detect, annotate, trigger, maybe fire.
+        ``at`` is when the camera delivered it (monotonic)."""
         now = self.clock()
         cfg = self.runtime.get()
         analysis = self.analyzer.analyze(frame, cfg)
         on_counter = self.inventory_tracker.update([d.label for d in analysis.inventory])
         # `targets` are drawn; `candidates` are the in-zone subset that may trigger.
         show_people = analysis.people if cfg.person_suppression_enabled else None
-        points = cfg.zone_points if cfg.zone_enabled else []
-        annotated = annotate(frame, analysis.targets, analysis.candidates, points,
+        annotated = annotate(frame, analysis.targets, analysis.candidates,
                              people=show_people,
                              inventory=analysis.inventory if cfg.show_inventory_boxes else None)
-        self.annotated_buffer.set(annotated)
+        blind, first = self.analyzer.blind, self.annotated_buffer.get() is None
+        if blind:
+            # Before a fire on this frame closes the visit it belongs to.
+            self.outcome.on_unchecked()
+            # Keep the old time: the age counts from the last CHECKED picture.
+            _, at = self.annotated_buffer.get_timed()
+        elif first:
+            at = None  # it waited for the model to load; the camera is fine
+        if not (blind and first):  # nothing was checked yet: still starting
+            self.annotated_buffer.set(annotated, at)
         self.clip_service.on_frame(annotated, now, cfg)
-        top = max((d.confidence for d in analysis.candidates), default=0.0)
+        best = max(analysis.candidates, key=lambda d: d.confidence, default=None)
+        top = best.confidence if best else 0.0
+        dog_box = _fractions(best.box, frame.shape) if best else None
+        self._last_box = dog_box or self._last_box
         fired = self.trigger.update(analysis.candidates, now)
         muted = not self.gate.allow(now)
         if fired and not muted:
@@ -91,24 +112,29 @@ class Pipeline:
             # `now` = injected monotonic clock; time.time() = wall-clock for the record.
             record = self.recorder.record(
                 frame, self.trigger.fire_confidence, self.trigger.fire_latency,
-                time.time(), now,
+                time.time(), now, box=self._last_box,
             )
             self.gate.note_fire(now)
             self.hub.publish(DogCaught(record, frame, now))
             self.status.update(last_fire_ts=record.ts, last_fire_thumb=record.thumb)
         # After the fire block so the fire frame that opens an incident is
         # also its first observation.
-        self.outcome.on_frame(analysis, now, cfg)
+        if blind:
+            self.outcome.on_unchecked()  # also the visit this frame opened
+        else:
+            self.outcome.on_frame(analysis, now, cfg)
         if self.dataset is not None:
             # RAW frame, deliberately: annotated pixels would poison training.
             self.dataset.on_frame(frame, analysis, now, cfg)
         self.clip_service.finalize_due(now, cfg)
         self.status.update(state=self.trigger.state.value, confidence=round(top, CONFIDENCE_DECIMALS),
+                           dog_box=dog_box,
                            # targets counts what is drawn/"in view"; certainty still comes from candidates.
                            targets=len(analysis.targets),
                            people=len(analysis.people) if cfg.person_suppression_enabled else 0,
                            on_counter=on_counter,
                            fires_this_hour=self.gate.fires_last_hour(now), muted=muted,
+                           limit_seconds=self.gate.limit_remaining(now),
                            snoozed_until_seconds=self.gate.snooze_remaining(now))
         return fired and not muted
 
@@ -128,7 +154,7 @@ class Pipeline:
         last = self.clock()
         fps_avg: float | None = None
         while not stop.is_set():
-            frame = self.raw_buffer.get()
+            frame, at = self.raw_buffer.get_timed()
             if frame is None:
                 time.sleep(_IDLE_POLL_SECONDS)
                 continue
@@ -144,7 +170,7 @@ class Pipeline:
                 armed=armed, next_change_seconds=next_change,
             )
             self.pacer.wait(interval)
-            self.run_once(frame)
+            self.run_once(frame, at)
             now = self.clock()
             dt = now - last
             if dt > 0:

@@ -172,3 +172,43 @@ def test_no_backfill_when_thumb_missing(tmp_path):
     (tmp_path / "events.jsonl").write_text(
         json.dumps({"ts": 5.0, "confidence": 0.7, "thumb": "gone.jpg"}) + "\n")
     assert EventStore(tmp_path, 100, 0).list()[0].wall_time is None
+
+
+def test_a_visit_marked_not_a_dog_leaves_the_numbers_and_survives_a_reload(tmp_path):
+    now = time.time()
+    store = EventStore(tmp_path, 100, 0)
+    ids = [store.add(_img(), 0.8, 1.0, now + i, float(i)).id
+           for i in range(3)]
+    for i in ids:
+        store.attach_sound(i, "a.wav")
+    store.set_not_dog(ids[0], True)
+    store = EventStore(tmp_path, 100, 0)
+    assert store.get(ids[0]).not_dog is True
+    assert store.stats()["this_week"] == 2
+    assert store.lab_stats()["sounds"][0]["plays"] == 2
+    store.set_not_dog(ids[0], False)
+    assert store.stats()["this_week"] == 3
+
+
+def test_revision_moves_with_every_change(tmp_path):
+    store = EventStore(tmp_path, 100, 0)
+    seen = [store.revision]
+    r = store.add(_img(), 0.8, 1.0, 1000.0, 1.0)
+    seen.append(store.revision)
+    for change in (lambda: store.attach_clip(r.id, "c.webp"),
+                   lambda: store.attach_outcome(r.id, 1.0, [], 1002.0),
+                   lambda: store.set_not_dog(r.id, True),
+                   lambda: store.delete(r.id)):
+        change()
+        seen.append(store.revision)
+    assert seen == sorted(set(seen))
+
+
+def test_new_limits_apply_at_the_next_visit(tmp_path):
+    store = EventStore(tmp_path, 100, 0)
+    for i in range(4):
+        store.add(_img(), 0.8, 1.0, 1000.0 + i, float(i))
+    store.set_retention(2, 0, 10)
+    assert len(store.list()) == 4
+    store.add(_img(), 0.8, 1.0, 1010.0, 10.0)
+    assert len(store.list()) == 2

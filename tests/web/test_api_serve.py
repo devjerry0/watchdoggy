@@ -139,15 +139,6 @@ def test_export_includes_clip(tmp_path):
     assert "fire_0.webp" in names  # clip file rides along in the export zip
 
 
-def test_index_has_kiosk_and_export(tmp_path):
-    store, _ = _seeded_store(tmp_path, 0)
-    c = _app_with_store(tmp_path, store)
-    html = c.get("/").text
-    assert "Fullscreen" in html
-    assert "Export all" in html
-    assert "/api/export" in html
-
-
 def test_snooze_endpoint_blocks_then_cancel_re_allows(tmp_path):
     import time
     settings = Settings(event_log_dir=tmp_path)

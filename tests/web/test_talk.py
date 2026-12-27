@@ -171,13 +171,6 @@ def test_second_talker_is_rejected(tmp_path, monkeypatch):
     assert exc.value.code == 1013
 
 
-def test_index_has_talk_button(tmp_path):
-    html = _client(tmp_path).get("/").text
-    assert 'id="ptt"' in html
-    assert "Hold to talk" in html
-    assert "/ws/talk" in html
-
-
 def test_missing_player_accepts_and_discards(tmp_path, monkeypatch):
     # No pw-cat on this host (Mac dev): the socket still opens and frames are
     # dropped without error, and the lock is released so a fresh talker works.

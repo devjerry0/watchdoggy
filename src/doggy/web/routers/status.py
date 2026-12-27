@@ -113,14 +113,32 @@ class MjpegFanout:
             return self._jpeg, self._version
 
 
+def mjpeg_part(jpeg: bytes) -> bytes:
+    # The dashboard (static/js/stream.js) splits the parts itself and needs
+    # the length.
+    return (b"--frame\r\nContent-Type: image/jpeg\r\n"
+            + b"Content-Length: %d\r\n\r\n" % len(jpeg) + jpeg + b"\r\n")
+
+
 def build_router(runtime: RuntimeSettings, annotated_buffer: FrameBuffer,
                  status: StatusStore, event_store: EventStore) -> APIRouter:
     router = APIRouter()
+    boot = time.time()
 
     @router.get("/api/status")
     def api_status() -> dict:
         return {
             **asdict(status.snapshot()),
+            # Since the camera took the last picture that was checked. Grows
+            # when the camera, the model or the detect loop stops while this
+            # server still answers.
+            "picture_age_s": round(annotated_buffer.age(), 1),
+            "picture_seen": annotated_buffer.get() is not None,
+            # Changes with every saved, updated or deleted visit.
+            "events_rev": event_store.revision,
+            # Changes with every restart, so an open page can load the new
+            # version after a self-update.
+            "boot": boot,
             "settings": runtime.get().model_dump(mode="json"),
             "events": [_event_dict(r) for r in event_store.list(limit=10)],
         }
@@ -128,12 +146,11 @@ def build_router(runtime: RuntimeSettings, annotated_buffer: FrameBuffer,
     fanout = MjpegFanout(annotated_buffer, _MJPEG_MAX_VIEWERS, _MJPEG_JPEG_QUALITY)
 
     @router.get("/stream.mjpg")
-    def stream() -> StreamingResponse:
+    def stream(raw: bool = False) -> StreamingResponse:
+        """The live picture. ``raw`` sends the same bytes under a neutral type
+        for the dashboard, which splits them itself: Safari takes a
+        multipart stream apart before a page can read it."""
         slot = fanout.acquire()
-
-        def part(jpeg: bytes) -> bytes:
-            return (b"--frame\r\nContent-Type: image/jpeg\r\n\r\n"
-                    + jpeg + b"\r\n")
 
         def gen():
             sent = -1
@@ -142,16 +159,17 @@ def build_router(runtime: RuntimeSettings, annotated_buffer: FrameBuffer,
                     jpeg, version = fanout.frame()
                     if jpeg is not None and version != sent:
                         sent = version
-                        yield part(jpeg)
+                        yield mjpeg_part(jpeg)
                     time.sleep(_MJPEG_FRAME_INTERVAL_SECONDS)
                 # A newer tab took the slot: leave this one a frame that says
                 # so, then end the stream (the img keeps showing it).
-                yield part(fanout.evicted_frame())
+                yield mjpeg_part(fanout.evicted_frame())
             finally:
                 slot.release()
 
         return StreamingResponse(gen(),
-                                 media_type="multipart/x-mixed-replace; boundary=frame",
+                                 media_type="application/octet-stream" if raw else
+                                 "multipart/x-mixed-replace; boundary=frame",
                                  background=BackgroundTask(slot.release))
 
     return router
