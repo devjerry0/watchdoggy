@@ -357,6 +357,8 @@ to your own cloud account.
 - The detector service has no internet access, enforced by an nftables egress
   firewall (`scripts/harden-pi.sh`, LAN only). The live stream is only served
   on your LAN.
+- The dashboard has no login, so anyone on your network can use it. Commands
+  from another website open in your browser are refused.
 - Cloud training is opt-in and runs as a separate `trainer` user. A per-UID
   firewall exception lets only that user reach the internet (DNS + HTTPS).
   When enabled, every frame the Pi saves for training is uploaded to your

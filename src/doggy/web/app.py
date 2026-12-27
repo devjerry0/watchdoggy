@@ -5,8 +5,10 @@ from pathlib import Path
 from typing import Callable
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.websockets import WebSocketClose
 
 from doggy.reaction.dataset import DatasetCapture
 from doggy.reaction.sound import Alerter
@@ -40,6 +42,38 @@ class _Static(StaticFiles):
         return response
 
 
+class _OwnPageOnly:
+    """Refuses a change, or a talk socket, that another website sends.
+
+    A browser names the page behind both in `Origin`. The trainer and other
+    scripts send no `Origin` and pass. Nothing here may be shown inside another
+    website either: a click there would count as the user's.
+    """
+    # ponytail: trusts Host, so on plain http a site that points its own name at
+    # the Pi (DNS rebinding) still passes; https refuses the wrong name. A list
+    # of allowed host names would close it.
+
+    def __init__(self, app) -> None:
+        self._app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        # A websocket has no method, so it is checked too.
+        if scope["type"] != "lifespan" and scope.get("method") not in ("GET", "HEAD", "OPTIONS"):
+            headers = Headers(scope=scope)
+            origin = headers.get("origin")
+            if origin is not None and origin.partition("://")[2] != headers.get("host"):
+                refuse = (WebSocketClose(1008) if scope["type"] == "websocket"
+                          else JSONResponse({"detail": "sent by another website"}, 403))
+                return await refuse(scope, receive, send)
+
+        async def unframed(message) -> None:
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message)["Content-Security-Policy"] = "frame-ancestors 'none'"
+            await send(message)
+
+        await self._app(scope, receive, unframed)
+
+
 def create_app(settings: Settings, runtime: RuntimeSettings,
                annotated_buffer: FrameBuffer, status: StatusStore, alerter: Alerter,
                event_store: EventStore, gate: FireGate,
@@ -59,6 +93,7 @@ def create_app(settings: Settings, runtime: RuntimeSettings,
         # write is visible to the very next request.
         sidecar_index.start(lambda rows: event_store.restore_not_dog(false_alarms(rows)))
     app = FastAPI(title="doggy")
+    app.add_middleware(_OwnPageOnly)
 
     # The dashboard is one page; the browser reads the address to pick a view.
     @app.get("/")

@@ -59,7 +59,8 @@ src/doggy/
     thermal.py         ThermalGovernor: CPU temperature -> detect interval
     power.py           PowerMonitor: cached under-voltage flags from vcgencmd
   web/                 the LAN dashboard (FastAPI)
-    app.py             create_app + serve (plain http, or https + onboarding door) + GET /
+    app.py             create_app + serve (plain http, or https + onboarding door) + GET /;
+                       refuses changes and talk sockets sent by another website
     door.py            onboarding door on plain http: trust-probes the https side, serves the home CA
     door_content.py    the door's templated payloads: the HTML page + Apple .mobileconfig
     envfile.py         in-place .env writer for settings saved from the dashboard

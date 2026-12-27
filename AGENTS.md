@@ -449,3 +449,13 @@ learnings here (e.g. via /ce-compound). Keep entries terse; cite code paths.
   refuses full screen on a `<dialog>`, and full screen on `<html>` paints the
   page over the open dialog, so `js/live.js` uses a child of it (`#fall`).
 - **2026-12-26 — Docs pictures show a drawn kitchen.** The repo is public. Any new screenshot needs drawn or invented pictures.
+- **2026-12-27 — Another website could command the dashboard.** With no login, a
+  page on any site open in a home browser could POST without a body
+  (`/api/events/clear` deleted every visit) and open `/ws/talk`, in Chromium,
+  WebKit and Firefox. `_OwnPageOnly` in `web/app.py` refuses every request that
+  is not GET, HEAD or OPTIONS, and every websocket, whose `Origin` differs from
+  `Host`. Scripts send no `Origin` and pass. So a GET must never change
+  anything, and a proxy in front must keep the `Host` header. Every answer
+  sends `frame-ancestors 'none'`: inside another site's frame a click carries
+  the dashboard's own `Origin`. That rules out embedding it, for example in a
+  Home Assistant panel.
