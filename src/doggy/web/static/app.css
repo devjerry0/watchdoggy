@@ -64,10 +64,10 @@ svg{display:block;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:ro
 /* The state in one thin bar, once the headline is out of sight or on any other page */
 .mini{position:sticky;top:0;z-index:15;height:0}
 .mini a{text-decoration:none;position:absolute;inset:0 0 auto;height:48px;display:flex;align-items:center;justify-content:center;gap:10px;font-weight:600;font-size:15px;background:var(--bg);border-bottom:1px solid var(--line);opacity:0;visibility:hidden;transform:translateY(-100%);transition:transform .3s var(--ease),opacity .2s,visibility .3s}
-.mini.on button{opacity:1;visibility:visible;transform:none}
+.mini.on a{opacity:1;visibility:visible;transform:none}
 .mini.stay{height:48px}
 .mini u{text-underline-offset:3px}
-.mini a{background:var(--band);color:var(--on);border-color:transparent;--hole:var(--band)}
+.mini a{background:var(--band,var(--bg));color:var(--on,var(--ink));border-color:var(--band,var(--line));--hole:var(--band,var(--bg))}
 
 /* The shared frame: picture on one side, words on the other */
 .pic{position:relative;aspect-ratio:4/3;background:#1a1a1a;overflow:hidden;width:100%}
@@ -95,19 +95,18 @@ svg{display:block;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:ro
 .steps li{counter-increment:s;padding-left:26px;position:relative;margin-top:6px}
 .steps li::before{content:counter(s);position:absolute;left:0;font-weight:700}
 
-/* One color per state. It fills the headline band and the thin bar, and nothing
-   else. Stripes mean a fault, so color is never the only cue. */
-[data-tone=guard]{--band:#7fdd98;--on:#07281b}
+/* On guard is the page itself, without a color. Every other state fills the
+   headline band and the thin bar, and nothing else. Stripes mean a fault, so
+   color is never the only cue. */
 [data-tone=dog]{--band:var(--dog);--on:#fff}
 [data-tone=quiet]{--band:#a893f0;--on:#170e3a}
-[data-tone=off]{--band:#12352b;--on:#a9dcc0}
+[data-tone=off]{--band:#000;--on:#fff}
 [data-tone=dead]{--band:#e2e2de;--stripe:#d3d3ce;--on:#111}
 [data-tone=speaker]{--band:#ffae1f;--stripe:#f7a10c;--on:#1f0c00}
 @media (prefers-color-scheme:dark){
   :root{--dog:#d1006f}
-  [data-tone=guard]{--band:#5cc27a;--on:#04190f}
   [data-tone=quiet]{--band:#947ee6;--on:#0c0626}
-  [data-tone=off]{--band:#1c5140;--on:#bfebd2}
+  [data-tone=off]{--band:#2a2a2a;--on:#fff}
   [data-tone=dead]{--band:#d2d2ce;--stripe:#c3c3be}
   [data-tone=speaker]{--band:#f5a31a;--stripe:#e9960d}
 }
@@ -119,6 +118,9 @@ svg{display:block;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:ro
 .o>svg{position:absolute;left:0;top:0;width:.554em;height:1.088em;overflow:visible}
 .o svg,.eyelet,.eyelet svg{stroke:none}
 .ring{fill:currentColor}.white{fill:#fff}.iris{fill:#000}
+/* White letters on black: a line keeps the white of the eye apart from its O */
+[data-tone=off] :is(.band,.mini) :is(svg,.ball)>.white{stroke:var(--hole);stroke-width:26}
+@media (prefers-color-scheme:dark){[data-tone=guard] :is(.band,.mini) :is(svg,.ball)>.white{stroke:var(--hole);stroke-width:26}}
 .lid{stroke:var(--hole,var(--page));stroke-width:42;fill:none}
 .edge{stroke:#000;stroke-width:40;fill:none}
 [data-tone=off] :is(.band,.mini) .upper{fill:currentColor}

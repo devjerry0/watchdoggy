@@ -14,8 +14,8 @@ of your phone or computer.
 ![Home while a dog is at the counter, one visit, and the sensitivity settings](docs/phone.png)
 
 **Home** shows the live picture and one large line that says what the device is
-doing, such as "On guard", "Dog at the counter" or "Snoozed". The color of that
-line changes with it, and the eyes in the letters look at the dog. If something
+doing, such as "On guard", "Dog at the counter" or "Snoozed". The line is
+plain while it is on guard and stands out in every other state, and the eyes in the letters look at the dog. If something
 needs you, such as a frozen camera, a speaker that is disconnected or a sound
 set to 0%, the line says so and tells you what to do. Below it you see:
 
