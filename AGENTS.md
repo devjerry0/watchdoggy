@@ -478,12 +478,15 @@ learnings here (e.g. via /ce-compound). Keep entries terse; cite code paths.
   (e) Index rows of frames no person judged hold only `_ROW_KEYS`; read the
   file for boxes. (f) A loop that takes `sidecar_writes` again and again sleeps
   `LET_OTHERS_IN` in between: without it a label save waited for the whole loop.
-- **2026-12-31 — Photo storage is sized for a 32 GB card (user-decided).**
-  The cap defaults to 15 GiB and the clean-up also keeps 3 GiB free on the
-  card (`KEEP_FREE_BYTES`). The lower limit wins and the log names it.
-  `DOGGY_DATASET_CAP_BYTES` in .env still wins over the default. While labels
-  alone are over the limit, each daily clean-up deletes every unlabeled photo
-  and logs a warning.
+- **2026-12-31 — Photos may use half of the card (a share is user-decided,
+  so every card size works; 32 GB is the smallest).** `DOGGY_DATASET_CARD_PERCENT`
+  changes the default of 50. That is about 15 GB on a 32 GB card, where the
+  system takes about 9 GB. The clean-up also keeps 3 GiB free (`KEEP_FREE_BYTES`, in bytes
+  because an update needs the same room on every card). The lower limit wins and
+  the log names it. `DOGGY_DATASET_CAP_BYTES` is gone and ignored in an old .env.
+  A bigger card holds more photos, and the photo index in memory grows with them
+  (223 MB at 136k photos, measured on a Mac). While labels alone are over the
+  limit, each daily clean-up deletes every unlabeled photo and logs a warning.
 - **2026-12-31 — Near-duplicate photos are removed automatically, and
   training uses the same rule (user-decided).** A photo repeats an older one
   when both have the same label, their 64-bit hashes differ in fewer than 6

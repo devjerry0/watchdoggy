@@ -31,7 +31,7 @@ def _cfg(**kw):
     return TunableSettings(dataset_enabled=True, **kw)
 
 
-def _capture(tmp_path, cap=10**9, enabled=True, wall=None):
+def _capture(tmp_path, card_percent=50, enabled=True, wall=None):
     rt = RuntimeSettings(TunableSettings(dataset_enabled=enabled))
     wall_state = {"t": 1_700_000_000.0}
 
@@ -40,7 +40,7 @@ def _capture(tmp_path, cap=10**9, enabled=True, wall=None):
         return wall_state["t"]
 
     # prune_interval=0: these tests assert per-save pruning semantics.
-    return DatasetCapture(tmp_path, cap, rt, SidecarIndex(tmp_path),
+    return DatasetCapture(tmp_path, card_percent, rt, SidecarIndex(tmp_path),
                           wall_clock=wall or wall_clock, prune_interval=0.0)
 
 
@@ -122,7 +122,7 @@ def test_fire_ignored_when_disabled(tmp_path):
 
 
 def test_prune_deletes_oldest_past_cap(tmp_path):
-    c = _capture(tmp_path, cap=1)  # everything over 1 byte -> keep pruning
+    c = _capture(tmp_path, card_percent=0)  # no room at all -> keep pruning
     d = Detection("dog", 0.5, (0, 0, 4, 4))
     c.on_frame(_img(), _analysis(targets=[d]), 10.0, _cfg())
     c._pruner.join()
@@ -139,7 +139,7 @@ def test_prune_deletes_oldest_past_cap(tmp_path):
 
 def test_prune_never_deletes_labeled_frames(tmp_path):
     import json as _json
-    c = _capture(tmp_path, cap=10**9)
+    c = _capture(tmp_path)
     d = Detection("dog", 0.5, (0, 0, 4, 4))
     c.on_frame(_img(1), _analysis(targets=[d]), 10.0, _cfg())
     labeled = sorted(_samples(tmp_path))[0]
@@ -165,7 +165,7 @@ def test_prune_runs_once_per_interval_not_per_save(tmp_path, monkeypatch):
     monkeypatch.setattr(ds, "prune", lambda d, cap, index, before: calls.append(cap))
     mono = {"t": 100.0}
     rt = RuntimeSettings(TunableSettings(dataset_enabled=True))
-    c = DatasetCapture(tmp_path, 10**9, rt, SidecarIndex(tmp_path), clock=lambda: mono["t"],
+    c = DatasetCapture(tmp_path, 50, rt, SidecarIndex(tmp_path), clock=lambda: mono["t"],
                        wall_clock=lambda: 1_700_000_000.0 + mono["t"],
                        prune_interval=600.0)
     d = Detection("dog", 0.5, (0, 0, 4, 4))

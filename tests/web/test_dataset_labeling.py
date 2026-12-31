@@ -1,6 +1,7 @@
 import json
 
 import numpy as np
+import pytest
 
 from .conftest import _dataset_client as _client
 from .conftest import _seed_sample
@@ -12,15 +13,16 @@ def test_stats_empty(tmp_path):
     assert body["samples"] == 0 and body["by_reason"] == {}
 
 
-def test_the_room_shown_is_what_the_card_leaves(tmp_path, monkeypatch):
+@pytest.mark.parametrize("total, room", [(32 * 10**9, 5000), (8000, None)], ids=["full card", "small share"])
+def test_the_room_shown_is_the_limit_that_applies(tmp_path, monkeypatch, total, room):
     from types import SimpleNamespace
     from doggy.reaction import dataset_prune
     c, _, dataset_dir = _client(tmp_path)
     _seed_sample(dataset_dir, "sample_1", ["periodic"], 1.0)
     free = dataset_prune.KEEP_FREE_BYTES + 5000
-    monkeypatch.setattr(dataset_prune.shutil, "disk_usage", lambda path: SimpleNamespace(free=free))
+    monkeypatch.setattr(dataset_prune.shutil, "disk_usage", lambda path: SimpleNamespace(total=total, free=free))
     body = c.get("/api/dataset").json()
-    assert body["cap_bytes"] == body["bytes"] + 5000
+    assert body["cap_bytes"] == (body["bytes"] + room if room else total // 2)
 
 
 def test_mark_event_as_false_positive(tmp_path):

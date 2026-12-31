@@ -68,13 +68,13 @@ class DatasetCapture:
     never leave the Pi. Both entry points run on the detect thread.
     """
 
-    def __init__(self, dataset_dir: Path, cap_bytes: int, runtime: RuntimeSettings,
+    def __init__(self, dataset_dir: Path, card_percent: int, runtime: RuntimeSettings,
                  index: SidecarIndex,
                  clock: Callable[[], float] = time.monotonic,
                  wall_clock: Callable[[], float] = time.time,
                  prune_interval: float = PRUNE_INTERVAL_SECONDS) -> None:
         self._dir = Path(dataset_dir)
-        self._cap = cap_bytes
+        self._card_percent = card_percent
         self.index = index  # shared with the dashboard; the clean-up reads it
         self._prune_interval = prune_interval  # 0 = every save (tests)
         self._next_prune_at = 0.0
@@ -185,7 +185,7 @@ class DatasetCapture:
             try:
                 remove_duplicates(self._dir, self.index, before)
             finally:  # the limit holds whatever happens to the duplicates
-                prune(self._dir, self._cap, self.index, before)
+                prune(self._dir, self._card_percent, self.index, before)
         except Exception:
             log.exception("dataset: the clean-up failed; the next one is in a day")
 
@@ -200,8 +200,7 @@ class DatasetCapture:
                 _tally_reasons(side, by_reason)
             total = sum(p.stat().st_size for p in self._dir.glob("sample_*")
                         if p.is_file())
-        return {"samples": count, "bytes": total, "cap_bytes": self._cap,
-                "by_reason": by_reason}
+        return {"samples": count, "bytes": total, "by_reason": by_reason}
 
 
 def _spaced(frames: list[tuple[float, bytes]]) -> list[bytes]:

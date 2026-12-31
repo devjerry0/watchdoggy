@@ -25,8 +25,9 @@ if TYPE_CHECKING:
 log = logging.getLogger("doggy")
 
 _MB = 1_048_576
-# Always left free on the card, whatever the cap says: a full card stops
-# updates, the event log and the system itself.
+# Always left free, whatever the share says: a full card stops updates, the
+# event log and the system itself. In bytes, because an update needs the same
+# room on every card.
 KEEP_FREE_BYTES = 3 * 1024 ** 3
 
 # Held for one sidecar edit (sidecars.editing) or one deletion, so a label
@@ -65,20 +66,22 @@ def delete_sample(image: Path) -> int:
     return freed
 
 
-def storage_limit(dataset_dir: Path, cap_bytes: int, used: int) -> tuple[int, str]:
+def storage_limit(dataset_dir: Path, card_percent: int, used: int) -> tuple[int, str]:
     """How many bytes the photos may take up now, and what decides that."""
-    card = used + shutil.disk_usage(dataset_dir).free - KEEP_FREE_BYTES
-    return min((cap_bytes, "the cap (DOGGY_DATASET_CAP_BYTES)"),
-               (max(0, card), f"what the card holds with {KEEP_FREE_BYTES // _MB} MB left free"))
+    card = shutil.disk_usage(dataset_dir)
+    return min((card.total * card_percent // 100,
+                f"{card_percent}% of the card (DOGGY_DATASET_CARD_PERCENT)"),
+               (max(0, used + card.free - KEEP_FREE_BYTES),
+                f"what the card holds with {KEEP_FREE_BYTES // _MB} MB left free"))
 
 
-def prune(dataset_dir: Path, cap_bytes: int, index: SidecarIndex, before: str) -> None:
+def prune(dataset_dir: Path, card_percent: int, index: SidecarIndex, before: str) -> None:
     """Only photos older than the stem ``before`` go: a newer one may still
     be waiting for its sidecar or its label."""
     started = time.monotonic()
     rows, sizes = index.snapshot(), index.sizes()
     total = sum(sizes.values())
-    limit, reason = storage_limit(dataset_dir, cap_bytes, total)
+    limit, reason = storage_limit(dataset_dir, card_percent, total)
     if total <= limit:
         return
     labeled = {stem for stem, meta in rows if _has_label(meta)}
