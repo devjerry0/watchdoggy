@@ -40,15 +40,28 @@ def _expected(jobs_dir):
 def test_pages_can_count_down_and_the_next_update_knows_the_time(appliance, monkeypatch):
     jobs_dir, seen, _ = appliance
     monkeypatch.setattr(update, "_write_check_stamp", lambda tag: None)
-    real = time.time
+    real, waits = time.time, []
+    monkeypatch.setattr(update.time, "sleep", waits.append)
     monkeypatch.setattr(update.subprocess, "run", lambda *a, **k: (
-        seen.append(update_progress(jobs_dir)),
+        waits.append("install"), seen.append(update_progress(jobs_dir)),
         monkeypatch.setattr(update.time, "time", lambda: real() + 75)))
     assert "healthy" in update.run_update_job({})
     assert seen[0]["to"] == "v2" and seen[0]["expect_s"] == update.EXPECTED_S
     assert 0 <= seen[0]["age_s"] < 5
     assert update_progress(jobs_dir) is None
     assert _expected(jobs_dir) == pytest.approx(75, abs=2)
+    assert waits == [update.NOTICE_S, "install"]  # every page hears of it first
+    update.run_update_job({})
+    assert seen[1]["expect_s"] == pytest.approx(75, abs=2)
+
+
+def test_a_folder_the_app_may_not_read_does_not_break_the_status(tmp_path):
+    jobs_dir = tmp_path / "jobs"
+    jobs_dir.mkdir(mode=0)
+    try:
+        assert update_progress(jobs_dir) is None
+    finally:
+        jobs_dir.chmod(0o700)   # or pytest can't clean it up
 
 
 def test_a_rollback_ends_the_countdown_and_teaches_nothing(appliance):

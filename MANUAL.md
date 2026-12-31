@@ -127,8 +127,8 @@ is a closed loop that lives on the appliance:
    camera the unchanging background dominates the hash, so distinct dog
    moments look alike to it.
 
-   Once a day a clean-up runs in the background. Photos use up to 15 GB, and
-   3 GB of the card always stay free, which fits a 32 GB card. Above the
+   Once a day a clean-up runs in the background. It keeps the photos under 15 GB
+   and at least 3 GB of the card free, which fits a 32 GB card. Above the
    limit the oldest unlabeled photos go first. The limit never deletes a
    labeled photo; the log warns when labeled photos alone are over it.
 2. **Machine labeling, weekly.** A cloud pass runs once a week (at 2am by

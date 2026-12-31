@@ -31,7 +31,7 @@ CODE_PATHS = ("src", "scripts", "tests", "pyproject.toml", "uv.lock",
 HEALTH_URL = "https://localhost:8443/api/status"
 HEALTH_DEADLINE_S = 120.0
 HEALTH_POLL_S = 5.0
-PICTURE_DEADLINE_S = 60.0
+PICTURE_DEADLINE_S = 120.0  # the page also allows this long for starting (state.js)
 EXPECTED_S = 60.0  # the countdown's length until one install was measured
 NOTICE_S = 6.0  # open pages ask every 1 to 5 s; all of them must hear of it
 

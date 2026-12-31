@@ -12,6 +12,17 @@ def test_stats_empty(tmp_path):
     assert body["samples"] == 0 and body["by_reason"] == {}
 
 
+def test_the_room_shown_is_what_the_card_leaves(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from doggy.reaction import dataset_prune
+    c, _, dataset_dir = _client(tmp_path)
+    _seed_sample(dataset_dir, "sample_1", ["periodic"], 1.0)
+    free = dataset_prune.KEEP_FREE_BYTES + 5000
+    monkeypatch.setattr(dataset_prune.shutil, "disk_usage", lambda path: SimpleNamespace(free=free))
+    body = c.get("/api/dataset").json()
+    assert body["cap_bytes"] == body["bytes"] + 5000
+
+
 def test_mark_event_as_false_positive(tmp_path):
     c, store, dataset_dir = _client(tmp_path)
     r = store.add(np.zeros((8, 8, 3), np.uint8), 0.9, 1.0, 1_700_000_000.0, 1.0)

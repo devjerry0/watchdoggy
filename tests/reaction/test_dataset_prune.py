@@ -1,9 +1,9 @@
 """The photo clean-up: which photos go, which stay, and who waits for whom."""
 import json
 import logging
-import shutil
 import threading
-from types import SimpleNamespace
+import time
+from pathlib import Path
 
 import pytest
 
@@ -26,14 +26,6 @@ def _left(d):
     return [int(p.stem.removeprefix("sample_")) for p in sorted(d.glob("*.jpg"))]
 
 
-@pytest.fixture(autouse=True)
-def card(monkeypatch):
-    """A card with plenty of room; a test sets .free to change that."""
-    card = SimpleNamespace(free=10 * KEEP_FREE_BYTES)
-    monkeypatch.setattr(shutil, "disk_usage", lambda path: card)
-    return card
-
-
 def test_oldest_unlabeled_go_first_until_under_the_cap(tmp_path):
     for n in range(100, 108):
         _add(tmp_path, n, **({"human_label": "dog"} if n == 100 else
@@ -49,9 +41,8 @@ def test_only_photos_about_to_go_are_opened(tmp_path, monkeypatch):
         _add(tmp_path, n, **({} if n in (120, 130) else {"human_label": "dog"}))
     index = SidecarIndex(tmp_path)
     index.snapshot()
-    opened = []
-    real = dataset_prune._may_delete
-    monkeypatch.setattr(dataset_prune, "_may_delete", lambda side: opened.append(side.stem) or real(side))
+    opened, read = [], Path.read_text
+    monkeypatch.setattr(Path, "read_text", lambda path: opened.append(path.stem) or read(path))
     prune(tmp_path, 1, index, END)
     assert opened == ["sample_120", "sample_130"]
     assert len(_left(tmp_path)) == 48
@@ -88,6 +79,29 @@ def test_a_photo_that_is_getting_its_label_waits_for_it(tmp_path):
     assert _left(tmp_path) == [100]
 
 
+def test_a_label_does_not_wait_for_the_whole_clean_up(tmp_path, monkeypatch):
+    for n in range(100, 400):
+        _add(tmp_path, n)
+    index, delete, gone, waited = SidecarIndex(tmp_path), dataset_prune.delete_sample, [], []
+    index.snapshot()
+
+    def slowly(image):
+        time.sleep(0.002)
+        gone.append(image)
+        return delete(image)
+    monkeypatch.setattr(dataset_prune, "delete_sample", slowly)
+    cleaning = threading.Thread(target=prune, args=(tmp_path, 1, index, END))
+    cleaning.start()
+    for _ in range(15):
+        time.sleep(0.01)
+        before = len(gone)
+        with dataset_prune.sidecar_writes:
+            waited.append(len(gone) - before)
+    assert cleaning.is_alive()
+    cleaning.join()
+    assert sorted(waited)[7] <= 1             # photos deleted while a label waits
+
+
 def test_unreadable_sidecar_keeps_its_photo_and_a_missing_one_does_not(tmp_path):
     for n in (100, 101, 102, 103):
         _add(tmp_path, n)
@@ -114,9 +128,12 @@ def test_a_full_card_lowers_the_limit(tmp_path, card, caplog):
     prune(tmp_path, 10**9, index, END)
     assert len(_left(tmp_path)) == 4                 # exactly enough room
     card.free = KEEP_FREE_BYTES - JPG
-    prune(tmp_path, 10**9, index, END)
+    with caplog.at_level(logging.INFO):
+        prune(tmp_path, 10**9, index, END)
     assert _left(tmp_path) == [101, 102, 103]        # one photo makes up for it
-    assert not caplog.records
+    record, = caplog.records                         # and the log says why it went
+    assert "deleted 1 unlabeled" in record.message and "left free" in record.message
+    caplog.clear()
     card.free = 0
     prune(tmp_path, 10**9, index, END)
     assert _left(tmp_path) == [102, 103]             # labels stay, card or no card
