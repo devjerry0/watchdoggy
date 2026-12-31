@@ -291,7 +291,18 @@ def test_a_label_without_a_time_is_counted(tmp_path, monkeypatch):
     from trainer_daemon import queue
     monkeypatch.setattr(queue, "DATASET_DIR", tmp_path)
     (tmp_path / "sample_1.json").write_text('{"human_label": "dog", "labeled_at": null}')
-    assert queue.sidecar_stats() == (1, 1, 0.0) and queue.labels_since(1.0) == 0
+    assert queue.sidecar_stats() == (1, 1, 0.0)
+    assert queue.labels_since(1.0) == 0 and queue.labels_since(-1.0) == 1
+
+
+def test_a_job_is_on_the_card_before_it_can_cost_money(tmp_path, monkeypatch):
+    from trainer_daemon import queue
+    monkeypatch.setattr(queue, "JOBS_DIR", tmp_path)
+    synced = []
+    monkeypatch.setattr(queue.os, "sync", lambda: synced.append(
+        sorted(path.name for path in tmp_path.iterdir())))
+    queue.write_result("job_1", "running", "")
+    assert synced == [["job_1.result.tmp"], ["job_1.result.json"]]
 
 
 def test_an_empty_result_file_neither_stops_the_trainer_nor_runs_the_job_twice(tmp_path, monkeypatch):

@@ -99,19 +99,14 @@ def write_result(job_id: str, status: str, detail: str,
                  extra: dict | None = None) -> None:
     payload = {"status": status, "detail": detail, "updated_at": time.time()}
     payload.update(extra or {})
-    # Replaced whole and on the card before this returns: after a power cut a
-    # job without its "running" would start, and be paid for, a second time.
+    # Replaced whole, and on the card before this returns, together with the
+    # job itself: after a power cut a job without its "running" would start,
+    # and be paid for, a second time.
     unfinished = JOBS_DIR / f"{job_id}.result.tmp"
-    with open(unfinished, "w") as file:
-        file.write(json.dumps(payload))
-        file.flush()
-        os.fsync(file.fileno())
+    unfinished.write_text(json.dumps(payload))
+    os.sync()
     os.replace(unfinished, JOBS_DIR / f"{job_id}.result.json")
-    folder = os.open(JOBS_DIR, os.O_RDONLY)
-    try:
-        os.fsync(folder)
-    finally:
-        os.close(folder)
+    os.sync()
 
 
 def sidecar_stats() -> tuple[int, int, float]:

@@ -60,7 +60,7 @@ def job_cost(job: dict) -> float:
         return (LABEL_COST_FIXED + unseen * LABEL_COST_PER_PHOTO) * COST_MARGIN
     params = job.get("params") or {}
     price, most = TRAIN_COST.get(gpu(), TRAIN_COST_UNMEASURED)
-    labeled = labels_since(0.0)
+    labeled = labels_since(-1.0)  # also those without a time
     if job["kind"] == "labeler":
         price *= LABELER_COST_FACTOR
         most = LABELER_MOST.get(gpu(), LABELER_MOST_UNMEASURED)
