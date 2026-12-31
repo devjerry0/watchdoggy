@@ -67,6 +67,8 @@ svg{display:block;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:ro
 .mini.on a{opacity:1;visibility:visible;transform:none}
 .mini.stay{height:48px}
 .mini u{text-underline-offset:3px}
+/* Room for the bar, so it never covers the control the keyboard moves back to */
+html{scroll-padding-top:60px}
 .mini a{background:var(--band,var(--bg));color:var(--on,var(--ink));border-color:var(--band,var(--line));--hole:var(--band,var(--bg))}
 
 /* The shared frame: picture on one side, words on the other */
@@ -95,9 +97,9 @@ svg{display:block;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:ro
 .steps li{counter-increment:s;padding-left:26px;position:relative;margin-top:6px}
 .steps li::before{content:counter(s);position:absolute;left:0;font-weight:700}
 
-/* On guard is the page itself, without a color. Every other state fills the
-   headline band and the thin bar, and nothing else. Stripes mean a fault, so
-   color is never the only cue. */
+/* On guard, also just after a visit, is the page itself, without a color. Every
+   other state fills the headline band and the thin bar, and nothing else.
+   Stripes mean a fault, so color is never the only cue. */
 [data-tone=dog]{--band:var(--dog);--on:#fff}
 [data-tone=quiet]{--band:#a893f0;--on:#170e3a}
 [data-tone=off]{--band:#000;--on:#fff}
@@ -426,6 +428,7 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
   .set .dt{display:none}
   .set .back{position:sticky;top:0;z-index:5;margin:0 calc(-1*var(--m));background:var(--page)}
   .mini.stay~main .set .back{top:48px}
+  html:has(.set.deep){scroll-padding-top:108px}
   .set .detail .big{padding-top:8px}
   #stop{pointer-events:none;position:absolute;left:50%;transform:translate(-50%,8px);opacity:0;transition:opacity .2s,transform .3s var(--ease)}
   .set{overflow-x:clip}
