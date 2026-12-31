@@ -70,6 +70,13 @@ def test_many_cloud_copies_are_deleted_at_once(folder):
 
 def test_a_long_list_is_deleted_in_slices(folder, monkeypatch):
     monkeypatch.setattr(mirror_sync, "DELETE_SLICE", 7)
+    handed, pool = [], mirror_sync.ThreadPoolExecutor
+
+    class Pool(pool):
+        def map(self, do, names):
+            handed.append(len(names))
+            return super().map(do, names)
+    monkeypatch.setattr(mirror_sync, "ThreadPoolExecutor", Pool)
     volume = FakeVolume()
     mirror_sync.sync_mirror(volume, folder)
     gone = sorted(folder.glob("*.jpg"))[:40]
@@ -78,6 +85,7 @@ def test_a_long_list_is_deleted_in_slices(folder, monkeypatch):
     volume.broken = {mirror_sync.mirror_key(gone[i].name) for i in (3, 20)}
     mirror_sync.sync_mirror(volume, folder)
     assert len(_photos(volume)) == 42 and volume.broken <= volume.files
+    assert max(handed) == 7
 
 
 def test_a_copy_that_could_not_be_deleted_is_tried_again_next_time(folder):

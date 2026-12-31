@@ -111,11 +111,14 @@ def test_a_photo_that_may_still_get_its_label_is_not_looked_at(tmp_path):
 def test_no_label_can_be_saved_between_the_last_look_and_the_deletion(tmp_path, monkeypatch):
     _add(tmp_path, 100, _scene())
     _add(tmp_path, 101, _scene())
-    held, delete = [], duplicates.delete_sample
-    monkeypatch.setattr(duplicates, "delete_sample", lambda photo: (
-        held.append(dataset_prune.sidecar_writes.locked()), delete(photo))[1])
+    held = []
+    for name in ("_still_repeats", "delete_sample"):
+        def step(*args, real=getattr(duplicates, name)):
+            held.append(dataset_prune.sidecar_writes.locked())
+            return real(*args)
+        monkeypatch.setattr(duplicates, name, step)
     _run(tmp_path)
-    assert held == [True] and not dataset_prune.sidecar_writes.locked()
+    assert held == [True, True] and not dataset_prune.sidecar_writes.locked()
 
 
 def test_a_full_card_still_loses_the_repeats_already_found(tmp_path, monkeypatch):
