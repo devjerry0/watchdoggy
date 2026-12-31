@@ -18,6 +18,7 @@ import json
 import os
 import posixpath
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 MIRROR = "pipeline/mirror"
@@ -26,6 +27,11 @@ MIRROR = "pipeline/mirror"
 # labeling pass) take ~20 min of per-request overhead and manifest rewrites.
 UPLOAD_CHUNK_BYTES = 8 << 20
 UPLOAD_CHUNK_MAX_FILES = 2000
+# Modal deletes one file per call, and the first removal of near-duplicate
+# photos deletes about 94,000 files. Its rate is not measured yet: the sync
+# prints it.
+DELETE_WORKERS = 32
+DELETE_SLICE = 1000  # handed to the threads at once; 94,000 took 200 MB
 PROGRESS_EVERY_S = 10
 CHUNK_RETRIES = 5
 CHUNK_RETRY_WAIT_S = 20
@@ -68,7 +74,8 @@ def _put_chunk(volume, dataset_dir: Path, chunk: list[str]) -> None:
         try:
             with volume.batch_upload(force=True) as up:
                 for name in chunk:
-                    up.put_file(str(dataset_dir / name), mirror_key(name))
+                    if (dataset_dir / name).is_file():  # not cleaned up meanwhile
+                        up.put_file(str(dataset_dir / name), mirror_key(name))
             return
         except Exception as exc:
             if attempt == CHUNK_RETRIES - 1:
@@ -77,6 +84,34 @@ def _put_chunk(volume, dataset_dir: Path, chunk: list[str]) -> None:
                   f"retry {attempt + 2}/{CHUNK_RETRIES} in "
                   f"{CHUNK_RETRY_WAIT_S}s", flush=True)
             time.sleep(CHUNK_RETRY_WAIT_S)
+
+
+def _remove_from_mirror(volume, names: list[str]) -> list[str]:
+    """Delete these mirror files; returns those that are still there. A
+    leftover costs money: the shipped index doesn't list it, so every pass
+    would judge it as a new photo."""
+    def gone(name: str) -> bool:
+        try:
+            volume.remove_file(mirror_key(name))
+        except FileNotFoundError:
+            pass
+        except Exception:
+            return False
+        return True
+
+    left = names
+    with ThreadPoolExecutor(DELETE_WORKERS) as pool:
+        for attempt in range(CHUNK_RETRIES):
+            if attempt:
+                time.sleep(CHUNK_RETRY_WAIT_S)
+            still = []
+            for start in range(0, len(left), DELETE_SLICE):
+                part = left[start:start + DELETE_SLICE]
+                still += [n for n, ok in zip(part, pool.map(gone, part)) if not ok]
+            left = still
+            if not left:
+                break
+    return left
 
 
 def _write_index(volume, dataset_dir: Path) -> None:
@@ -117,6 +152,14 @@ def _state_dir(dataset_dir: Path) -> Path:
     return dataset_dir.parent / "jobs"
 
 
+def _save_manifest(path: Path, names: dict) -> None:
+    """Replaced whole. It is the only record of what the cloud holds: with a
+    torn one, photos removed here would stay there for good."""
+    unfinished = path.with_suffix(".tmp")
+    unfinished.write_text(json.dumps(names))
+    os.replace(unfinished, path)
+
+
 def sync_mirror(volume, dataset_dir: Path) -> None:
     started = time.monotonic()
     state = _state_dir(dataset_dir)
@@ -134,7 +177,10 @@ def sync_mirror(volume, dataset_dir: Path) -> None:
     for p in sorted(dataset_dir.iterdir()):
         if not p.name.startswith("sample_") or not p.is_file():
             continue
-        st = p.stat()
+        try:
+            st = p.stat()
+        except FileNotFoundError:  # cleaned up this moment
+            continue
         current[p.name] = [st.st_mtime_ns, st.st_size]
     changed = [n for n, sig in current.items() if old.get(n) != sig]
     deleted = [n for n in old if n not in current]
@@ -147,7 +193,7 @@ def sync_mirror(volume, dataset_dir: Path) -> None:
         _put_chunk(volume, dataset_dir, chunk)
         for name in chunk:
             old[name] = current[name]
-        manifest_file.write_text(json.dumps(old))  # resume point
+        _save_manifest(manifest_file, old)  # resume point
         done += len(chunk)
         if done == len(changed) or time.monotonic() - last_print >= PROGRESS_EVERY_S:
             print(f"[pipeline]   uploaded {done}/{len(changed)}", flush=True)
@@ -157,12 +203,14 @@ def sync_mirror(volume, dataset_dir: Path) -> None:
         print(f"[pipeline]   upload took {took:.0f}s: "
               f"{len(changed) / took:.0f} files/s, "
               f"{total_bytes / took / 1e6:.1f} MB/s", flush=True)
-    for name in deleted:
-        try:
-            volume.remove_file(mirror_key(name))
-        except Exception:
-            pass  # already gone is fine; the mirror only needs to converge
-    manifest_file.write_text(json.dumps(current))
+    if deleted:
+        delete_started = time.monotonic()
+        left = _remove_from_mirror(volume, deleted)
+        print(f"[pipeline]   deleted {len(deleted) - len(left)} of {len(deleted)} "
+              f"in {time.monotonic() - delete_started:.0f}s", flush=True)
+        # What is left stays in the manifest, so the next sync tries again.
+        current.update({name: old[name] for name in left})
+    _save_manifest(manifest_file, current)
     index_started = time.monotonic()
     _write_index(volume, dataset_dir)
     print(f"[pipeline] sync took {time.monotonic() - started:.0f}s "

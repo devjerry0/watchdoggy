@@ -314,7 +314,8 @@ learnings here (e.g. via /ce-compound). Keep entries terse; cite code paths.
   nano for boxes was reverted for the same reason. `_jury_id` hashes a
   rule tag as well as the numbers: a rule that changes meaning without
   changing a constant must change the tag, or the old jury's memory
-  survives it. Also remember the build's dHash dedup: the Oct 11 epoch was
+  survives it. Also remember the build's near-duplicate check: under its
+  first rule (hash only, dogs exempt, until 2026-12-31) the Oct 11 epoch was
   34,515 images from 69,709 verdicted frames.
 - **2026-10-11 — Every phase logs its time.** `config.phase(name, timings)`
   times a pipeline phase; `full_run` ends with a `[pipeline] timings:` line
@@ -483,6 +484,32 @@ learnings here (e.g. via /ce-compound). Keep entries terse; cite code paths.
   `DOGGY_DATASET_CAP_BYTES` in .env still wins over the default. While labels
   alone are over the limit, each daily clean-up deletes every unlabeled photo
   and logs a warning.
+- **2026-12-31 — Near-duplicate photos are removed automatically, and
+  training uses the same rule (user-decided).** A photo repeats an older one
+  when both have the same label, their 64-bit hashes differ in fewer than 6
+  bits, and no block of a 32x24 gray thumbnail differs by more than 15 levels.
+  The hash alone also pairs different people and different dogs. On 54,630
+  real photos the rule removed 21,869 of 26,221 empty, 637 of 12,178 person
+  and 3,089 of 16,231 dog. Never removed: photos with a human label, and
+  unlabeled, disputed or unreadable ones, and those saved for the sound itself
+  or marked by the user (`_EXEMPT`); later photos of the same visit can go. This is the one case where a photo with an
+  automatic label is deleted. `reaction/dataset_duplicates.py` runs on the
+  clean-up thread before the storage limit and rests `PACE_SECONDS` after each
+  photo, 45 minutes of rests in the first pass over 136k photos (its work is
+  6 minutes on a Mac, not measured on the Pi); a restart goes on where it
+  stopped, from `dataset/.fingerprints` (784 bytes per kept photo).
+  Training has its own copy (`KeptFrames` in `kitchen_training/build.py`,
+  used by `labeler.py` too) because the cloud container has no `doggy`
+  package. Change both together:
+  `tests/kitchen_training/test_near_duplicates.py` compares them. In
+  training, dogs are thinned too, hand-labeled frames never, the exam never.
+  The check while saving (`CapturePolicy.duplicate`) still uses the hash
+  alone against the last 16 saves.
+- **2026-12-31 — A cloud copy that outlives its photo costs money.** The
+  shipped index doesn't list it, so every labeling pass judges it as a new
+  photo. `mirror_sync` deletes with 32 threads, retries, and keeps what it
+  could not delete in the manifest for the next sync. Modal's delete rate is
+  not measured; the sync prints it.
 - **2026-12-31 — Polars and SQLite were measured for the photo index and left
   out.** On a Mac at 136k photos Polars counts in 2 ms (Python about 200 ms)
   and its table takes 12 MB, but it adds 150 MB to the install and changes
@@ -513,3 +540,14 @@ learnings here (e.g. via /ce-compound). Keep entries terse; cite code paths.
   `NOTICE_S`, so open pages can count down while the server is gone
   (`state.js` "updating", at most 10 minutes). After the restart the first
   picture ends it.
+- **2026-12-31 — What a restart or power cut leaves behind.** `write_text`
+  empties a file and then fills it. The web and clean-up threads are daemon
+  threads, so an exit in between left an empty sidecar in 11 of 40 tries while
+  labels were being written; `main()` now takes `sidecar_writes` last and
+  keeps it. Job results and `.upload-manifest.json` are written beside the old
+  file and moved over it: an empty result stopped every trainer pass (updates
+  included), and a torn manifest left removed photos in the cloud for good,
+  because it is the only record of what the cloud holds. Sidecars stay
+  in-place writes, since a move changes the folder's mtime and makes the index
+  list it. While the first index build after a start runs, each Training page
+  can hold a server thread; about three open pages can use up all 40.

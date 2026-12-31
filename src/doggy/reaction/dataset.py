@@ -14,6 +14,7 @@ from doggy.core.config import TunableSettings
 from doggy.core.priority import BACKGROUND_NICE, lower_thread_priority
 from doggy.core.runtime import RuntimeSettings
 from doggy.reaction.capture_policy import CapturePolicy, too_dark
+from doggy.reaction.dataset_duplicates import remove_duplicates
 from doggy.reaction.dataset_prune import prune
 from doggy.reaction.clips import ClipBuffer
 from doggy.reaction.hub import DogCaught
@@ -181,7 +182,10 @@ class DatasetCapture:
     def _prune(self, before: str) -> None:
         lower_thread_priority(BACKGROUND_NICE)
         try:
-            prune(self._dir, self._cap, self.index, before)
+            try:
+                remove_duplicates(self._dir, self.index, before)
+            finally:  # the limit holds whatever happens to the duplicates
+                prune(self._dir, self._cap, self.index, before)
         except Exception:
             log.exception("dataset: the clean-up failed; the next one is in a day")
 

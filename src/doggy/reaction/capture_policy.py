@@ -60,8 +60,11 @@ def too_dark(frame: np.ndarray) -> bool:
 
 def dhash(frame: np.ndarray) -> int:
     """64-bit difference hash of a frame (grayscale 9x8 gradient signs)."""
-    small = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY),
-                       (_DHASH_SIDE + 1, _DHASH_SIDE), interpolation=cv2.INTER_AREA)
+    return dhash_gray(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY))
+
+
+def dhash_gray(gray: np.ndarray) -> int:
+    small = cv2.resize(gray, (_DHASH_SIDE + 1, _DHASH_SIDE), interpolation=cv2.INTER_AREA)
     bits = small[:, 1:] > small[:, :-1]
     return int(np.packbits(bits).tobytes().hex(), 16)
 

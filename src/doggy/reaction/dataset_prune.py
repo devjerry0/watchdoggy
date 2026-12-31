@@ -1,6 +1,7 @@
 """Clean-up of the training photos: labels are sacred.
 
-Oldest UNLABELED samples go first; labeled frames are never deleted. The
+Oldest UNLABELED samples go first; the limit never deletes a labeled one
+(dataset_duplicates removes repeats of photos the jury labeled). The
 old blind oldest-first prune silently ate months of human labels when
 capture outgrew the cap (found 2026-08-25 as a collapsing exam count;
 restored from backups). If labeled frames alone exceed the limit, log

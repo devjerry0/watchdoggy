@@ -33,7 +33,7 @@ _INT_BOUNDS = {"epochs": (10, 500), "freeze": (0, 23),
                "nightly_prelabel_hour": (0, 23), "monthly_credits": (0, 100000)}
 # A labeler job's own knobs, job params only (never saved settings). Epochs
 # reach down to 1 so a probe run checks the whole path cheaply; the agreed
-# auto-labels number ~33k after dedup, so a bigger sample means nothing.
+# auto-labels number in the tens of thousands, so a bigger sample means little.
 _LABELER_BOUNDS = {"epochs": (1, 500), "auto_sample": (1, 50000)}
 
 

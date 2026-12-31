@@ -48,6 +48,7 @@ src/doggy/
       state.py         PlaybackState: the monitor guarding what both threads share
       audio.py         AudioBackend: pw-play/afplay spawn, live wpctl volume, library listing
     dataset.py         DatasetCapture: saves raw frames + detection sidecars for fine-tuning (per-frame stage + hub reaction)
+    dataset_duplicates.py  removes near-duplicate photos the jury labeled (clean-up thread, before the limit)
     dataset_prune.py   the storage limit: deletes the oldest unlabeled photos
     capture_policy.py  CapturePolicy: WHEN to harvest a frame (cooldowns, borderline band, person memory, darkness floor)
   events/
