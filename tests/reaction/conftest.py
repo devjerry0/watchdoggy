@@ -1,13 +1,27 @@
 import contextlib
+import shutil
 import subprocess
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 from doggy.core.config import TunableSettings
 from doggy.core.runtime import RuntimeSettings
 from doggy.core.status import StatusStore
+from doggy.reaction.dataset_prune import KEEP_FREE_BYTES
 from doggy.reaction.soothing import SoothingPlayer
+
+
+@pytest.fixture(autouse=True)
+def card(monkeypatch):
+    """A card with plenty of room, whatever this computer has left; a test
+    sets .free to change that."""
+    card = SimpleNamespace(free=10 * KEEP_FREE_BYTES)
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: card)
+    return card
 
 
 # -- shared helpers for tests/reaction/test_soothing_*.py -------------------

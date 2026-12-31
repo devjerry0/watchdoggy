@@ -170,7 +170,7 @@ async function start(kind, params) {
   } catch (e) { toast(`Not started. ${why(e)}`); }
 }
 const ACTS = {
-  train: () => ask("Start a training?", d.billing ? `You have used $${d.billing.metered_cost.toFixed(2)} of $${d.settings.monthly_credits} this month.${d.last_train?.summary?.cost_usd ? ` The last training cost $${d.last_train.summary.cost_usd.toFixed(2)}.` : ""} It is skipped if the credit left doesn’t cover it.` : "It runs in the cloud and uses your free credit.", "Start", () => start("train")),   // it uses the recipe saved here
+  train: () => ask("Start a training?", d.billing ? `You have used $${d.billing.metered_cost.toFixed(2)} of $${d.settings.monthly_credits} this month.${d.last_train?.summary?.cost_usd ? ` The last finished training cost $${d.last_train.summary.cost_usd.toFixed(2)}.` : ""} It is skipped if the credit left doesn’t cover it.` : "It runs in the cloud and uses your free credit.", "Start", () => start("train")),   // it uses the recipe saved here
   prelabel: () => start("prelabel"),
   update: () => start("update"),
   labeler: () => {

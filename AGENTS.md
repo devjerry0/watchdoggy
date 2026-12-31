@@ -476,7 +476,8 @@ learnings here (e.g. via /ce-compound). Keep entries terse; cite code paths.
   the one being saved go: a newer one may still wait for its sidecar. (d) The
   clean-up starts before the write, because a full card fails the write.
   (e) Index rows of frames no person judged hold only `_ROW_KEYS`; read the
-  file for boxes.
+  file for boxes. (f) A loop that takes `sidecar_writes` again and again sleeps
+  `LET_OTHERS_IN` in between: without it a label save waited for the whole loop.
 - **2026-12-31 — Photo storage is sized for a 32 GB card (user-decided).**
   The cap defaults to 15 GiB and the clean-up also keeps 3 GiB free on the
   card (`KEEP_FREE_BYTES`). The lower limit wins and the log names it.

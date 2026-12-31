@@ -36,6 +36,8 @@ TRAIN_COST_FIXED = 1.0  # start, photo set, exam
 TRAIN_COST = {"L40S": (1.60, 10.7), "L4": (2.02, 4.6), "A100": (4.0, 4.6)}
 TRAIN_COST_UNMEASURED = (4.0, 1.8)
 MIN_EPOCHS = 15  # hygiene never cuts below this
+USUAL_FREEZE = 10  # the prices are for this many frozen layers or more
+UNFROZEN_FACTOR = 1.6  # fewer: 1.3 to 1.55 times the work on a Mac, not measured on an L40S
 SMALL_BATCH = 32  # below this, hygiene counts on proportionally slower training
 LABELER_COST_FACTOR = 5  # the big model learns about five times slower
 LABELER_MOST = {"L40S": 2.7}  # like the limits above
@@ -69,6 +71,8 @@ def job_cost(job: dict) -> float:
         recipe = {**settings(), **params}
         speed = min(1.0, batch(job) / SMALL_BATCH)
         price, most = price / speed, most * speed
+        if recipe["freeze"] < USUAL_FREEZE:
+            price *= UNFROZEN_FACTOR
         copies = AUGMENT_COPIES.get(augment_mode(recipe["augment"]),
                                     3 if labeled < AUTO_ALL_VARIANTS_BELOW else 0)
         photos = labeled * (1 + copies) + by_hand

@@ -131,12 +131,13 @@ is a closed loop that lives on the appliance:
    near-duplicates: a photo goes when an older one has the same label, almost
    the same hash, and no spot in the picture that changed. Only photos the
    models labeled can go this way. Photos you labeled, disputed ones and those
-   of a visit that played the sound stay. The first clean-up of a large
-   collection takes an hour or more and continues after a restart. Then the storage
-   limit applies: photos use up to 15 GB, and 3 GB of the card always stay
-   free, which fits a 32 GB card. Above the limit the oldest unlabeled photos
-   go first. The limit never deletes a labeled photo; the log warns when
-   labeled photos alone are over it.
+   saved for the sound itself stay. A later photo of the same visit can go when
+   it repeats an older one. The first clean-up of a large collection takes an
+   hour or more and continues after a restart. Then the storage limit applies:
+   it keeps the photos under 15 GB and at least 3 GB of the card free, which
+   fits a 32 GB card. Above the limit the oldest unlabeled photos go first. The
+   limit never deletes a labeled photo; the log warns when labeled photos alone
+   are over it.
 2. **Machine labeling, weekly.** A cloud pass runs once a week (at 2am by
    default): a large model (yolo26x) draws `·x` boxes for every new frame,
    and a **two-model

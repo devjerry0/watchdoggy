@@ -32,6 +32,9 @@ KEEP_FREE_BYTES = 3 * 1024 ** 3
 # Held for one sidecar edit (sidecars.editing) or one deletion, so a label
 # can't arrive between the last look at a photo and its removal.
 sidecar_writes = threading.Lock()
+# A thread that frees a lock and takes it again at once keeps everyone else
+# out: a label being saved would wait for the whole clean-up.
+LET_OTHERS_IN = 0.002
 
 
 def _has_label(meta: dict) -> bool:
@@ -62,16 +65,20 @@ def delete_sample(image: Path) -> int:
     return freed
 
 
+def storage_limit(dataset_dir: Path, cap_bytes: int, used: int) -> tuple[int, str]:
+    """How many bytes the photos may take up now, and what decides that."""
+    card = used + shutil.disk_usage(dataset_dir).free - KEEP_FREE_BYTES
+    return min((cap_bytes, "the cap (DOGGY_DATASET_CAP_BYTES)"),
+               (max(0, card), f"what the card holds with {KEEP_FREE_BYTES // _MB} MB left free"))
+
+
 def prune(dataset_dir: Path, cap_bytes: int, index: SidecarIndex, before: str) -> None:
     """Only photos older than the stem ``before`` go: a newer one may still
     be waiting for its sidecar or its label."""
     started = time.monotonic()
     rows, sizes = index.snapshot(), index.sizes()
     total = sum(sizes.values())
-    card = total + shutil.disk_usage(dataset_dir).free - KEEP_FREE_BYTES
-    limit, reason = min(
-        (cap_bytes, "the cap; raise DOGGY_DATASET_CAP_BYTES"),
-        (card, f"what the card holds with {KEEP_FREE_BYTES // _MB} MB left free"))
+    limit, reason = storage_limit(dataset_dir, cap_bytes, total)
     if total <= limit:
         return
     labeled = {stem for stem, meta in rows if _has_label(meta)}
@@ -86,9 +93,10 @@ def prune(dataset_dir: Path, cap_bytes: int, index: SidecarIndex, before: str) -
             if _may_delete(image.with_suffix(".json")):
                 total -= delete_sample(image)
                 deleted += 1
-    log.info("dataset: clean-up deleted %d unlabeled photos in %.1fs",
-             deleted, time.monotonic() - started)
+        time.sleep(LET_OTHERS_IN)
+    log.info("dataset: clean-up deleted %d unlabeled photos in %.1fs; the limit is %s",
+             deleted, time.monotonic() - started, reason)
     if total > limit:
         log.warning(
-            "dataset: %d labeled frames are %d MB over %s -- refusing to delete labels",
+            "dataset: %d labeled frames left and still %d MB over %s -- refusing to delete labels",
             len(labeled), (total - limit) // _MB, reason)
