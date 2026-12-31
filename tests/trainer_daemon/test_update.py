@@ -64,6 +64,11 @@ def test_a_folder_the_app_may_not_read_does_not_break_the_status(tmp_path):
         jobs_dir.chmod(0o700)   # or pytest can't clean it up
 
 
+def test_the_first_picture_gets_as_long_as_the_page_allows():
+    page = Path(__file__).parents[2] / "src/doggy/web/static/js/state.js"
+    assert f"const STARTING_S = {update.PICTURE_DEADLINE_S:.0f};" in page.read_text()
+
+
 def test_a_rollback_ends_the_countdown_and_teaches_nothing(appliance):
     jobs_dir, seen, answers = appliance
     answers["healthy"] = False
