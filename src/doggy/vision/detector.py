@@ -22,6 +22,8 @@ INFERENCE_TIMEOUT_S = 30.0
 
 
 class Detector(Protocol):
+    failing: bool  # the last picture was not checked
+
     def detect(self, frame: np.ndarray) -> list[Detection]: ...
 
 
@@ -45,6 +47,8 @@ def keep_detection(label: str, score: float, cfg: TunableSettings) -> bool:
 
 class StubDetector:
     """Returns scripted detections; used by pipeline/web tests (no model)."""
+
+    failing = False
 
     def __init__(self, scripted: list[list[Detection]]) -> None:
         self._scripted = list(scripted)
@@ -84,6 +88,7 @@ class YoloDetector:
         self._model_path = str(model_path)
         self._runtime = runtime
         self._device = device or select_device()
+        self.failing = False  # the last picture was not checked
         self._pool = self._start_pool()
 
     def _start_pool(self) -> ProcessPoolExecutor:
@@ -111,9 +116,11 @@ class YoloDetector:
         except Exception:
             # A crashed/stuck child must not take down the detect loop.
             log.exception("inference worker failed; replacing it")
+            self.failing = True
             self._pool.shutdown(wait=False, cancel_futures=True)
             self._pool = self._start_pool()
             return []
+        self.failing = False
         return [Detection(label, score, box) for label, score, box in raw
                 if keep_detection(label, score, cfg)]
 

@@ -39,6 +39,9 @@ class EventStore:
         self._retention = RetentionPolicy(max_events, max_age_days,
                                           clip_retention)
         self._clock = clock
+        # Moves with every change, and starts at the clock so a restart never
+        # repeats a number an open page has already seen.
+        self._revision = int(clock() * 1000)
         # The pipeline thread writes (add/prune/attach_clip) while the web thread
         # reads and mutates (list/delete/clear/stats); every public method that
         # touches _records or the jsonl takes this lock. RLock so add -> prune
@@ -47,6 +50,7 @@ class EventStore:
         # Records kept in memory ordered oldest -> newest.
         records, backfilled = load_records(self._jsonl, self._dir)
         self._records: list[EventRecord] = records
+        self._answered: set[str] = set()  # false alarm or not, said since the start
         # Persist any wall_time backfilled from thumbnail mtimes.
         if backfilled:
             self._rewrite()
@@ -54,6 +58,10 @@ class EventStore:
     @property
     def dir(self) -> Path:
         return self._dir
+
+    @property
+    def revision(self) -> int:
+        return self._revision
 
     @property
     def _jsonl(self) -> Path:
@@ -66,6 +74,7 @@ class EventStore:
         latency_s: float | None,
         wall_time: float | None,
         mono_ts: float,
+        box: list[float] | None = None,
     ) -> EventRecord:
         event_id = f"fire_{int(round((wall_time or mono_ts) * 1000))}"
         thumb = f"{event_id}.jpg"
@@ -77,12 +86,14 @@ class EventStore:
             latency_s=latency_s,
             thumb=thumb,
             clip=None,
+            box=box,
         )
         cv2.imwrite(str(self._dir / thumb), frame)
         with self._lock:
             with self._jsonl.open("a") as fh:
                 fh.write(dump_line(record))
             self._records.append(record)
+            self._revision += 1
             self.prune()
         return record
 
@@ -92,6 +103,17 @@ class EventStore:
         if limit is not None:
             return recent_first[:limit]
         return recent_first
+
+    def get(self, id: str) -> EventRecord | None:
+        with self._lock:
+            return next((r for r in self._records if r.id == id), None)
+
+    def set_retention(self, max_events: int, max_age_days: int,
+                      clip_retention: int) -> None:
+        """New limits, applied when the next visit is saved."""
+        with self._lock:
+            self._retention = RetentionPolicy(max_events, max_age_days,
+                                              clip_retention)
 
     def _update(self, id: str, mutate: Callable[[EventRecord], None]) -> None:
         """Apply a mutation to the record with this id (if any) and persist."""
@@ -125,6 +147,21 @@ class EventStore:
     def attach_sound(self, id: str, sound: str) -> None:
         self._update(id, lambda r: setattr(r, "sound", sound))
 
+    def set_not_dog(self, id: str, not_dog: bool) -> None:
+        self._answered.add(id)
+        self._update(id, lambda r: setattr(r, "not_dog", not_dog))
+
+    def restore_not_dog(self, ids: set[str]) -> None:
+        """Mark the visits whose false alarm was saved only with their photo.
+        The ids were read a while ago, so an answer given since stands."""
+        with self._lock:
+            ids = ids - self._answered
+            missing = [r for r in self._records if r.id in ids and not r.not_dog]
+            for record in missing:
+                record.not_dog = True
+            if missing:
+                self._rewrite()
+
     def bump_strikes(self, id: str) -> None:
         self._update(id, lambda r: setattr(r, "strikes", r.strikes + 1))
 
@@ -142,17 +179,17 @@ class EventStore:
 
         self._update(id, stamp)
 
+    def _visits(self) -> list[EventRecord]:
+        """What the numbers count: every record except marked false alarms."""
+        with self._lock:
+            return [r for r in self._records if not r.not_dog]
+
     def stats(self) -> dict:
         today = datetime.fromtimestamp(self._clock()).date()
-        with self._lock:
-            records = list(self._records)
-        return report.activity(records, today)
+        return report.activity(self._visits(), today)
 
     def lab_stats(self) -> dict:
-        now = self._clock()
-        with self._lock:
-            records = list(self._records)
-        return lab.stats(records, now)
+        return lab.stats(self._visits(), self._clock())
 
     def _delete_files(self, record: EventRecord) -> None:
         for name in (record.thumb, record.clip):
@@ -190,3 +227,4 @@ class EventStore:
         with self._jsonl.open("w") as fh:
             for record in self._records:
                 fh.write(dump_line(record))
+        self._revision += 1

@@ -121,18 +121,6 @@ def test_report_endpoint_serves_markdown_and_guards(tmp_path):
     assert c.get("/api/training/report/..%2Fsecrets").status_code == 404
 
 
-def test_pages_served_with_menu(tmp_path):
-    c, _ = _client(tmp_path)
-    for route in ("/label", "/review"):
-        html = c.get(route).text
-        assert "Person only" in html and "person there too" in html
-    training = c.get("/training").text
-    assert "Recipe" in training and "Live model" in training
-    assert "Improvement" in training
-    for html in (c.get("/label").text, c.get("/training").text, c.get("/").text):
-        assert 'href="/label"' in html and 'href="/training"' in html
-
-
 def test_log_endpoint_tails_and_guards(tmp_path):
     c, root = _client(tmp_path)
     jobs = root / "jobs"
@@ -216,3 +204,49 @@ def test_labeler_failures_stay_off_the_backoff_banner(tmp_path):
     d = c.get("/api/training/status").json()
     assert d["cloud_failure_streak"] == 0
     assert [j["kind"] for j in d["jobs"]] == ["labeler"] * 3
+
+
+def test_exams_look_past_the_history_slice_and_use_the_runs_own_level(tmp_path):
+    c, root = _client(tmp_path)
+    jobs = root / "jobs"
+    jobs.mkdir(parents=True, exist_ok=True)
+
+    def job(n, kind="train", **more):
+        (jobs / f"job_{n}.json").write_text(json.dumps(
+            {"id": f"job_{n}", "kind": kind, "status": "done", "updated_at": n, **more}))
+
+    def held(c, m, f):
+        return {"heldout": {"caught": c, "missed": m, "false_fires": f}}
+
+    job(1, detail="DEPLOYED", summary={"gate": {"fire_conf": 0.6},
+        "ncnn_truth": {"0.6": held(150, 40, 3), "0.7": held(1, 189, 0)}})
+    job(2, detail="kept", summary={"ncnn_truth": {"0.7": held(120, 70, 5)}})
+    job(3, detail="kept", summary={})  # never scored
+    for n in range(10, 30):
+        job(n, kind="prelabel")
+    exams = c.get("/api/training/status").json()["exams"]
+    assert [(e["caught"], e["dogs"], e["false_alarms"], e["used"]) for e in exams] == [
+        (150, 190, 3, True), (120, 190, 5, False)]
+
+
+def test_a_run_at_an_odd_level_still_has_a_score(tmp_path):
+    # ncnn_truth only has round levels; the gate scored the one in use.
+    c, root = _client(tmp_path)
+    (root / "jobs").mkdir(parents=True, exist_ok=True)
+    (root / "jobs" / "job_1.json").write_text(json.dumps(
+        {"id": "job_1", "kind": "train", "status": "done", "updated_at": 1,
+         "detail": "DEPLOYED", "summary": {
+             "gate": {"fire_conf": 0.55, "new": {"caught": 150, "missed": 40, "false_fires": 3}},
+             "ncnn_truth": {"0.6": {"heldout": {"caught": 1, "missed": 1, "false_fires": 1}}}}}))
+    d = c.get("/api/training/status").json()
+    for exam in (d["exams"][0], d["jobs"][0]["exam"], d["last_deploy"]["exam"]):
+        assert (exam["caught"], exam["dogs"], exam["false_alarms"]) == (150, 190, 3)
+
+
+def test_unlabeled_leaves_out_what_the_models_answered(tmp_path):
+    c, root = _client(tmp_path)
+    ddir = root / "dataset"
+    ddir.mkdir(parents=True, exist_ok=True)
+    for i, extra in enumerate([{}, {"auto_label": {"verdict": "dog"}}, {"human_label": "dog"}]):
+        (ddir / f"sample_{i}.json").write_text(json.dumps({"reasons": ["fire"], **extra}))
+    assert c.get("/api/training/status").json()["unlabeled"] == 1

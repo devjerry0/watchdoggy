@@ -1,38 +1,36 @@
 from __future__ import annotations
 
 import cv2
-import numpy as np
 
-# Detection-overlay styling (OpenCV uses BGR).
+# Detection-overlay styling (OpenCV uses BGR). A white line under each colored
+# one keeps the box visible on dark and on light kitchens.
 _BOX_THICKNESS = 2
-_LABEL_FONT_SCALE = 0.5
-_LABEL_THICKNESS = 1
-_LABEL_Y_OFFSET = 6  # pixels above the box to place the label
-_DOG_ACTIVE_COLOR = (0, 0, 255)     # red BGR — in-zone / will trigger
-_DOG_IGNORED_COLOR = (150, 150, 150)  # grey — outside zone, ignored
-_PERSON_COLOR = (255, 0, 0)         # blue BGR — shown, never alerted on
-_INVENTORY_COLOR = (140, 160, 180)  # muted sand BGR
-_ZONE_COLOR = (0, 165, 255)         # orange BGR
-_ZONE_ALPHA = 0.25
+_EDGE_COLOR = (255, 255, 255)
+_LABEL_FONT_SCALE = 0.45
+_LABEL_PAD = 4
+_DOG_ACTIVE_COLOR = (106, 0, 200)     # the dashboard's "dog" color: will trigger
+_DOG_IGNORED_COLOR = (110, 110, 110)  # grey: outside the watch area, ignored
+_PERSON_COLOR = (120, 82, 28)         # slate blue: shown, never alerted on
+_INVENTORY_COLOR = (70, 82, 92)       # muted: things on the counter
 
 
 def _draw_box(out, box, label, confidence, color, thickness=_BOX_THICKNESS):
     x1, y1, x2, y2 = box
+    cv2.rectangle(out, (x1, y1), (x2, y2), _EDGE_COLOR, thickness + 2)
     cv2.rectangle(out, (x1, y1), (x2, y2), color, thickness)
-    cv2.putText(out, f"{label} {confidence:.2f}", (x1, max(0, y1 - _LABEL_Y_OFFSET)),
-                cv2.FONT_HERSHEY_SIMPLEX, _LABEL_FONT_SCALE, color, _LABEL_THICKNESS)
+    text = f"{label} {confidence:.2f}"
+    (w, h), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, _LABEL_FONT_SCALE, 1)
+    top = max(0, y1 - h - 2 * _LABEL_PAD)
+    cv2.rectangle(out, (x1, top), (x1 + w + 2 * _LABEL_PAD, top + h + 2 * _LABEL_PAD),
+                  color, cv2.FILLED)
+    cv2.putText(out, text, (x1 + _LABEL_PAD, top + h + _LABEL_PAD),
+                cv2.FONT_HERSHEY_SIMPLEX, _LABEL_FONT_SCALE, _EDGE_COLOR, 1, cv2.LINE_AA)
 
 
-def annotate(frame, detections, in_zone=None, zone_points=None, people=None,
-             inventory=None):
+def annotate(frame, detections, in_zone=None, people=None, inventory=None):
+    """The picture with its boxes. The watch area is not drawn here: the
+    dashboard draws it over the picture when asked, and clips stay clean."""
     out = frame.copy()
-    h, w = frame.shape[0], frame.shape[1]
-    if zone_points and len(zone_points) >= 3:
-        pts = np.array([[int(x * w), int(y * h)] for x, y in zone_points], np.int32)
-        overlay = out.copy()
-        cv2.fillPoly(overlay, [pts], _ZONE_COLOR)
-        cv2.addWeighted(overlay, _ZONE_ALPHA, out, 1 - _ZONE_ALPHA, 0, out)
-        cv2.polylines(out, [pts], True, _ZONE_COLOR, _BOX_THICKNESS)
     active = detections if in_zone is None else in_zone
     for i in inventory or []:
         _draw_box(out, i.box, i.label, i.confidence, _INVENTORY_COLOR, thickness=1)

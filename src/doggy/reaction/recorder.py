@@ -23,5 +23,7 @@ class Recorder:
         latency_s: float,
         wall_time: float,
         mono_ts: float,
+        box: list[float] | None = None,
     ) -> EventRecord:
-        return self._store.add(frame, confidence, latency_s, wall_time, mono_ts=mono_ts)
+        return self._store.add(frame, confidence, latency_s, wall_time,
+                               mono_ts=mono_ts, box=box)

@@ -44,6 +44,11 @@ class DetectionAnalyzer:
         self._detector = detector
         self._chain = chain
 
+    @property
+    def blind(self) -> bool:
+        """The detector failed on the last frame: empty means unchecked."""
+        return self._detector.failing
+
     def analyze(self, frame: np.ndarray, cfg: TunableSettings) -> FrameAnalysis:
         detections = self._detector.detect(frame)
         detected = set(cfg.target_labels)

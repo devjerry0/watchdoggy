@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from doggy.core.config import Settings
 from doggy.core.priority import WEB_WORKER_NICE, lower_thread_priority
 from doggy.web import jobqueue
+from doggy.web.routers.dataset.sidecars import matches
 from doggy.web.sidecar_index import SidecarIndex
 
 # Job kinds the training page can request. "train" = full cloud pipeline run
@@ -20,15 +21,16 @@ from doggy.web.sidecar_index import SidecarIndex
 # (by hand only, never scheduled).
 _KINDS = {"train", "prelabel", "update", "labeler"}
 _HISTORY_SHOWN = 10
+_EXAMS_SHOWN = 6
 _LOG_TAIL_LINES = 200
 SECONDS_PER_HOUR = 3600.0
 
 
-def _dataset_counts(index: SidecarIndex) -> tuple[int, int]:
-    unlabeled = 0
+def _dataset_counts(sidecars: list[tuple[str, dict]]) -> tuple[int, int]:
+    unlabeled = 0  # the label page's own queue: neither a human nor the jury
     missing_prelabels = 0
-    for _, meta in index.snapshot():
-        unlabeled += not meta.get("human_label")
+    for _, meta in sidecars:
+        unlabeled += matches("unlabeled", meta.get("human_label"), meta)
         missing_prelabels += "prelabels" not in meta
     return unlabeled, missing_prelabels
 
@@ -70,6 +72,32 @@ def _cloud_failure_streak(jobs: list[dict]) -> int:
     return max(streaks.values())
 
 
+def _exam(job: dict) -> dict | None:
+    """What the run's model did on the held-out exam, at the level the
+    detector ran with then. The gate block records that level; reports older
+    than both fields were measured in the 0.7 era."""
+    summary = job.get("summary") or {}
+    gate = summary.get("gate") or {}
+    level = str(gate.get("fire_conf") or summary.get("fire_conf") or 0.7)
+    # The gate scored that exact level; ncnn_truth only has round ones.
+    held = gate.get("new") or (
+        (summary.get("ncnn_truth") or {}).get(level) or {}).get("heldout")
+    if not held:
+        return None
+    return {"id": job.get("id"), "at": job.get("updated_at"),
+            "caught": held["caught"], "dogs": held["caught"] + held["missed"],
+            "false_alarms": held["false_fires"],
+            "used": "DEPLOYED" in (job.get("detail") or "")}
+
+
+def _exams(jobs: list[dict]) -> list[dict]:
+    """The last scored trainings, oldest first. Weekly labeling and update
+    jobs push trainings out of the history slice, so this looks further."""
+    scored = (_exam(j) for j in jobs
+              if j.get("kind") == "train" and j.get("status") == "done")
+    return [e for e in scored if e][:_EXAMS_SHOWN][::-1]
+
+
 def _billing(jobs_dir: Path) -> dict | None:
     path = jobs_dir / "billing.json"
     if not path.is_file():
@@ -101,15 +129,16 @@ def build_router(settings: Settings, index: SidecarIndex) -> APIRouter:
     router = APIRouter()
     # Dataset tallies recomputed only when the index generation moves; the
     # status endpoint is polled every few seconds by the training page.
-    memo: dict = {"gen": -1, "counts": (0, 0)}
+    memo: tuple[int, tuple[int, int]] = (-1, (0, 0))
 
     def _counts() -> tuple[int, int]:
-        index.snapshot()
-        if memo["gen"] != index.generation:
+        nonlocal memo
+        sidecars, gen = index.versioned()
+        current = memo
+        if current[0] != gen:
             lower_thread_priority(WEB_WORKER_NICE)  # 50k-row loop: never outrun NCNN
-            memo["counts"] = _dataset_counts(index)
-            memo["gen"] = index.generation
-        return memo["counts"]
+            current = memo = (gen, _dataset_counts(sidecars))
+        return current[1]
 
     @router.get("/api/training/status")
     def api_status() -> JSONResponse:
@@ -129,14 +158,18 @@ def build_router(settings: Settings, index: SidecarIndex) -> APIRouter:
         if last_train:
             next_auto = (last_train.get("updated_at", 0)
                          + trainer["train_interval_hours"] * SECONDS_PER_HOUR)
+        def scored(job: dict | None) -> dict | None:
+            return job and {**job, "exam": _exam(job)}
+
         # Direct JSONResponse: the jobs carry fat _summary blobs and the
         # jsonable_encoder pass over them per poll is pure overhead.
         return JSONResponse(
             {"unlabeled": unlabeled,
              "missing_prelabels": missing_prelabels,
-             "jobs": jobs[:_HISTORY_SHOWN],
+             "jobs": [scored(j) for j in jobs[:_HISTORY_SHOWN]],
              "last_train": last_train,
-             "last_deploy": last_deploy,
+             "last_deploy": scored(last_deploy),
+             "exams": _exams(jobs),
              "next_auto_train": next_auto,
              "cloud_failure_streak": _cloud_failure_streak(jobs),
              "cloud_backoff_after": _BACKOFF_AFTER,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import threading
 import time
 from pathlib import Path
 
@@ -14,21 +15,48 @@ from doggy.core.config import Settings
 from doggy.events.store import EventStore
 from doggy.web.sidecar_index import SidecarIndex
 from doggy.web.routers.dataset.sidecars import (
+    FRAME_FILTERS,
+    MARKED,
     VERDICTS,
     apply_autolabel,
     apply_clear_auto,
     apply_dispute,
     apply_prelabels,
+    editing,
+    matches,
     parse_boxes,
     sidecar_or_404,
 )
 
 
-def _clear_verdict(meta: dict) -> None:
-    """Undo: the frame returns to the review queue as if never judged.
-    Hand-drawn boxes survive an undo -- that work stays done."""
-    meta.pop("human_label", None)
-    meta.pop("labeled_at", None)
+# Everything an answer can change. An answer keeps what it replaced under
+# "before" (itself a judgment key, so answering twice can be undone twice).
+_JUDGMENT = ("human_label", "labeled_at", "auto_label", "disputed",
+             "dispute_settled_at", "human_boxes", "reasons", "before")
+
+
+def _judgment(meta: dict) -> dict:
+    return {k: meta[k] for k in _JUDGMENT if k in meta}
+
+
+def _undo(meta: dict) -> bool:
+    """Put back exactly what the last answer replaced. False when there is
+    nothing to put back."""
+    before = meta.get("before")
+    if not isinstance(before, dict):
+        return False
+    # Answering settles a dispute, so one that is here came in later.
+    newer = {k: meta[k] for k in ("disputed",) if k in meta}
+    for key in _JUDGMENT:
+        meta.pop(key, None)
+    meta.update({**before, **newer})
+    return True
+
+
+def _lists(stem: str, meta: dict) -> dict[str, bool]:
+    """Which of the label page's lists the frame is on."""
+    return {f: matches(f, meta.get("human_label"), meta, stem)
+            for f in FRAME_FILTERS}
 
 
 def _settle_dispute(meta: dict) -> None:
@@ -62,9 +90,7 @@ def _attach_hand_boxes(meta: dict, body: dict) -> None:
 
 
 def _apply_label(meta: dict, verdict: str, body: dict) -> None:
-    if verdict == "clear":
-        _clear_verdict(meta)
-        return
+    meta["before"] = _judgment(meta)
     meta["human_label"] = verdict
     meta["labeled_at"] = time.time()
     # A human verdict supersedes any machine auto-label.
@@ -74,23 +100,61 @@ def _apply_label(meta: dict, verdict: str, body: dict) -> None:
     _attach_hand_boxes(meta, body)
 
 
+_DOG = ("dog", "dog_mixed")
+
+
+def _mark_not_dog(meta: dict) -> None:
+    if MARKED in meta.get("reasons", []) and meta.get("human_label") not in _DOG:
+        return
+    # The tap IS the verdict: this frame needs no second review.
+    _apply_label(meta, "no_dog", {})
+    meta["reasons"] = [MARKED]
+
+
+def _mark_dog(meta: dict) -> None:
+    """"It was a dog" is the newest word on it, whatever was said before."""
+    if MARKED in meta.get("reasons", []):
+        # Undo only the tap: the label page may have answered since.
+        if meta.get("human_label") == "no_dog":
+            _undo(meta)
+        if MARKED in meta.get("reasons", []):
+            meta["reasons"] = ["fire"]
+    # Also when the answer was "dog" already: the new time keeps an older Undo
+    # on the label page from taking it back.
+    label = meta.get("human_label")
+    _apply_label(meta, label if label in _DOG else "dog", {})
+
+
 def build_router(settings: Settings, event_store: EventStore,
                  index: SidecarIndex) -> APIRouter:
     router = APIRouter()
+    # Two taps on one visit must not make two photos or opposite answers.
+    marking = threading.Lock()
 
     @router.post("/api/dataset/label")
     def api_label(body: dict) -> dict:
         verdict = body.get("verdict")
-        if verdict != "clear" and verdict not in VERDICTS:
+        if verdict != "undo" and verdict not in VERDICTS:
             raise HTTPException(status_code=422,
                                 detail="verdict must be dog, dog_mixed, person, empty, "
-                                       "skip, or clear")
-        _, side = sidecar_or_404(settings.dataset_dir, str(body.get("name", "")))
-        meta = json.loads(side.read_text())
-        _apply_label(meta, verdict, body)
-        side.write_text(json.dumps(meta))
-        index.upsert(side.stem)  # in-place edit: the dir mtime won't move
-        return {"ok": True}
+                                       "skip, or undo")
+        stem, side = sidecar_or_404(settings.dataset_dir, str(body.get("name", "")))
+        with editing(side, index) as meta:
+            was_on = _lists(stem, meta)
+            if verdict != "undo":
+                _apply_label(meta, verdict, body)
+            # "labeled_at" says which answer the page is taking back: a newer
+            # one, from another tab, stays.
+            elif (body.get("labeled_at") != meta.get("labeled_at")
+                  or not _undo(meta)):
+                raise HTTPException(status_code=http_status.HTTP_409_CONFLICT,
+                                    detail="nothing to undo")
+            labeled_at = meta.get("labeled_at")
+            # Which lists it left (-1) and joined (1), so the page can keep
+            # its counts without the server counting every frame again.
+            moved = {f: on - was_on[f] for f, on in _lists(stem, meta).items()
+                     if on != was_on[f]}
+        return {"ok": True, "labeled_at": labeled_at, "moved": moved}
 
     @router.post("/api/dataset/prelabels")
     def api_prelabels(body: dict) -> dict:
@@ -100,10 +164,8 @@ def build_router(settings: Settings, event_store: EventStore,
         unless a human overrides with hand boxes."""
         _, side = sidecar_or_404(settings.dataset_dir, str(body.get("name", "")))
         clean = parse_boxes(body.get("boxes"))
-        meta = json.loads(side.read_text())
-        apply_prelabels(meta, str(body.get("model", "?")), clean)
-        side.write_text(json.dumps(meta))
-        index.upsert(side.stem)  # in-place edit: the dir mtime won't move
+        with editing(side, index) as meta:
+            apply_prelabels(meta, str(body.get("model", "?")), clean)
         return {"ok": True}
 
     @router.post("/api/dataset/autolabel")
@@ -117,12 +179,9 @@ def build_router(settings: Settings, event_store: EventStore,
             raise HTTPException(status_code=422,
                                 detail="verdict must be dog, person, or empty")
         _, side = sidecar_or_404(settings.dataset_dir, str(body.get("name", "")))
-        meta = json.loads(side.read_text())
-        if not apply_autolabel(meta, verdict, time.time()):
-            return {"ok": True, "skipped": "human label wins"}
-        side.write_text(json.dumps(meta))
-        index.upsert(side.stem)  # in-place edit: the dir mtime won't move
-        return {"ok": True}
+        with editing(side, index) as meta:
+            applied = apply_autolabel(meta, verdict, time.time())
+        return {"ok": True} if applied else {"ok": True, "skipped": "human label wins"}
 
     @router.post("/api/dataset/autolabel/clear")
     def api_clear_autolabel(body: dict) -> dict:
@@ -130,12 +189,10 @@ def build_router(settings: Settings, event_store: EventStore,
         longer vouches for its auto-label: the frame returns to the human
         queue. Never touches a frame a human has judged."""
         _, side = sidecar_or_404(settings.dataset_dir, str(body.get("name", "")))
-        meta = json.loads(side.read_text())
-        if not apply_clear_auto(meta):
-            return {"ok": True, "skipped": "human label wins or no auto-label"}
-        side.write_text(json.dumps(meta))
-        index.upsert(side.stem)  # in-place edit: the dir mtime won't move
-        return {"ok": True}
+        with editing(side, index) as meta:
+            applied = apply_clear_auto(meta)
+        return {"ok": True} if applied else {
+            "ok": True, "skipped": "human label wins or no auto-label"}
 
     @router.post("/api/dataset/dispute")
     def api_dispute(body: dict) -> dict:
@@ -145,41 +202,69 @@ def build_router(settings: Settings, event_store: EventStore,
         model_says = str(body.get("model_says", ""))
         if not model_says:
             raise HTTPException(status_code=422, detail="model_says required")
-        meta = json.loads(side.read_text())
-        if not apply_dispute(meta, model_says, float(body.get("nano_conf", 0)),
-                             time.time()):
-            return {"ok": True, "skipped": "human already arbitrated"}
-        side.write_text(json.dumps(meta))
-        index.upsert(side.stem)  # in-place edit: the dir mtime won't move
-        return {"ok": True}
+        with editing(side, index) as meta:
+            applied = apply_dispute(meta, model_says,
+                                    float(body.get("nano_conf", 0)), time.time())
+        return {"ok": True} if applied else {
+            "ok": True, "skipped": "human already arbitrated"}
+
+    def _visit_sample(event_id: str) -> str | None:
+        """The training photo already kept for this visit: saved when the
+        sound played, or copied by an earlier "Not a dog"."""
+        for stem, meta in reversed(index.snapshot()):
+            if meta.get("event_id") == event_id and (
+                    {"fire", MARKED} & set(meta.get("reasons", []))):
+                return stem
+        return None
 
     @router.post("/api/dataset/mark/{event_id}")
-    def api_mark_false_positive(event_id: str) -> dict:
-        """The catch log's "Not a dog" button: copy that event's raw frame into
-        the dataset labeled as a user-confirmed false positive. Works even with
-        capture off -- an explicit user label is always worth keeping."""
-        record = next((r for r in event_store.list()
-                       if r.id == Path(event_id).name), None)
+    def api_mark_visit(event_id: str, body: dict | None = None) -> dict:
+        """A visit's "Not a dog" button, and with {"not_dog": false} its
+        "It was a dog" button. The visit leaves (or rejoins) the counts, and
+        its one training photo carries the same answer. Works even with
+        capture off: an explicit user label is always worth keeping.
+        {"asked_dog": false} says the button named another animal: "not a
+        cat" and "it was a cat" don't answer "is there a dog?", so the
+        photo's answer stays as it is."""
+        not_dog = bool((body or {}).get("not_dog", True))
+        asked_dog = bool((body or {}).get("asked_dog", True))
+        with marking:
+            return _mark(Path(event_id).name, not_dog, asked_dog)
+
+    def _mark(event_id: str, not_dog: bool, asked_dog: bool) -> dict:
+        record = event_store.get(event_id)
         if record is None:
             raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND,
                                 detail="not found")
-        src = Path(settings.event_log_dir) / record.thumb
-        if not src.is_file():
-            raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND,
-                                detail="snapshot missing")
+        if not_dog and not asked_dog:
+            event_store.set_not_dog(record.id, True)
+            return {"ok": True}
+        stem = _visit_sample(record.id)
         out = Path(settings.dataset_dir)
-        out.mkdir(parents=True, exist_ok=True)
-        stem = f"sample_{int(time.time() * 1000)}"
-        shutil.copyfile(src, out / f"{stem}.jpg")
-        (out / f"{stem}.json").write_text(json.dumps({
-            "wall_time": time.time(),
-            "reasons": ["user_marked_fp"],
-            "event_id": record.id,
-            "event_confidence": record.confidence,
-            # The tap IS the verdict: this frame needs no second review.
-            "human_label": "no_dog",
-            "labeled_at": time.time(),
-        }))
+        if stem is None and not_dog:
+            src = Path(settings.event_log_dir) / record.thumb
+            if not src.is_file():
+                raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND,
+                                    detail="snapshot missing")
+            out.mkdir(parents=True, exist_ok=True)
+            stem = f"sample_{int(time.time() * 1000)}"
+            shutil.copyfile(src, out / f"{stem}.jpg")
+            (out / f"{stem}.json").write_text(json.dumps({
+                "wall_time": record.wall_time or time.time(),
+                "reasons": ["fire"],
+                "event_id": record.id,
+                "event_confidence": record.confidence,
+            }))
+        if stem is not None:
+            with editing(out / f"{stem}.json", index) as meta:
+                if not_dog:
+                    _mark_not_dog(meta)
+                elif asked_dog:
+                    _mark_dog(meta)
+                elif MARKED in meta.get("reasons", []):
+                    # Or a restart, or an older Undo, marks the visit again.
+                    meta.update(reasons=["fire"], labeled_at=time.time())
+        event_store.set_not_dog(record.id, not_dog)
         return {"ok": True}
 
     @router.post("/api/dataset/clear")

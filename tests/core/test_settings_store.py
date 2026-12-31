@@ -91,3 +91,11 @@ def test_concurrent_saves_use_distinct_temp_names(tmp_path, monkeypatch):
     save_tunables(TunableSettings(confidence=0.6), changed_by="a", old=None, path=path)
     assert ".settings.json." in seen[0] and seen[0].endswith(".tmp")
     assert seen[0] != str(tmp_path / ".settings.json.tmp")   # not the shared name
+
+
+def test_a_log_that_cannot_be_written_does_not_undo_the_save(tmp_path):
+    path = tmp_path / "settings.json"
+    (tmp_path / "log").mkdir()  # a folder in the log's place
+    save_tunables(TunableSettings(confidence=0.7), changed_by="me", old=TunableSettings(),
+                  path=path, changelog=tmp_path / "log")
+    assert load_tunables(TunableSettings(), path=path).confidence == 0.7

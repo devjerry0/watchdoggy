@@ -7,6 +7,8 @@ from doggy.core.status import FrameBuffer
 from doggy.web.routers import status as status_router
 from doggy.web.routers.status import MjpegFanout
 
+from .conftest import client
+
 
 def _frame(v):
     return np.full((8, 8, 3), v, np.uint8)
@@ -49,3 +51,19 @@ def test_evicted_frame_is_a_jpeg_encoded_once(monkeypatch):
     first = fanout.evicted_frame()
     assert first[:2] == b"\xff\xd8"           # JPEG SOI marker
     assert fanout.evicted_frame() is first
+
+
+def test_stream_parts_carry_their_length(tmp_path, monkeypatch):
+    # The dashboard splits the stream itself, by this header.
+    def evicted_at_once(self):
+        slot = MjpegFanout.Slot(self, 0)
+        slot.evicted = True          # one goodbye frame, then the stream ends
+        return slot
+    monkeypatch.setattr(MjpegFanout, "acquire", evicted_at_once)
+    c, _, _ = client(tmp_path)
+    r = c.get("/stream.mjpg?raw=1")
+    assert r.headers["content-type"] == "application/octet-stream"
+    head, body = r.content.split(b"\r\n\r\n", 1)
+    length = int(head.rsplit(b"Content-Length: ", 1)[1])
+    assert body[:2] == b"\xff\xd8" and body[length:] == b"\r\n"
+    assert c.get("/stream.mjpg").headers["content-type"].startswith("multipart/")

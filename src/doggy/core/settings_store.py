@@ -87,9 +87,14 @@ def save_tunables(tunable: TunableSettings, *, changed_by: str,
                for key, value in new.items()
                if old is None or before.get(key) != value]
     if changes:
-        with open(changelog, "a", encoding="utf-8") as fh:
-            for record in changes:
-                fh.write(json.dumps(record) + "\n")
+        # The settings are saved by now: a log that can't be written must not
+        # make the caller report them as refused.
+        try:
+            with open(changelog, "a", encoding="utf-8") as fh:
+                for record in changes:
+                    fh.write(json.dumps(record) + "\n")
+        except OSError:
+            log.exception("settings change not written to %s", changelog)
     return changes
 
 

@@ -17,9 +17,11 @@ from __future__ import annotations
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response
 
 from doggy.web.door_content import door_page, mobileconfig
+
+STATIC_DIR = Path(__file__).parent / "static"
 
 
 def create_door_app(settings) -> FastAPI:
@@ -34,6 +36,11 @@ def create_door_app(settings) -> FastAPI:
     def door() -> HTMLResponse:
         _ca_path()  # only meaningful once TLS + CA are set up
         return HTMLResponse(door_page(settings.ssl_port))
+
+    @app.get("/font.woff2")
+    def font() -> FileResponse:
+        return FileResponse(STATIC_DIR / "archivo-condensed-black.woff2",
+                            media_type="font/woff2")
 
     @app.get("/ping")
     def ping() -> Response:

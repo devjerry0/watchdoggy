@@ -23,6 +23,7 @@ from doggy.web.routers.dataset.sidecars import (
     apply_clear_auto,
     apply_dispute,
     apply_prelabels,
+    editing,
     parse_boxes,
 )
 
@@ -63,27 +64,24 @@ def build_router(settings: Settings, index: SidecarIndex) -> APIRouter:
                 applied["missing"] += 1
                 continue
             try:
-                meta = json.loads(side.read_text())
-            except ValueError:
+                with editing(side, index) as meta:
+                    if safe in prelabels:
+                        apply_prelabels(meta, model, prelabels[safe])
+                        applied["prelabels"] += 1
+                    if safe in verdicts:
+                        applied["auto_verdicts"] += apply_autolabel(
+                            meta, verdicts[safe], now)
+                    if safe in clears:
+                        applied["clear_auto"] += apply_clear_auto(meta)
+                    model_says = str((disputes.get(safe) or {}).get("model_says", ""))
+                    if model_says:
+                        nano_conf = float(disputes[safe].get("nano_conf", 0))
+                        applied["disputes"] += apply_dispute(meta, model_says,
+                                                             nano_conf, now)
+            except json.JSONDecodeError:
                 # A power cut mid-write leaves an empty sidecar (Oct 2026);
                 # one bad file must not drop the rest of the batch.
                 applied["missing"] += 1
-                continue
-            if safe in prelabels:
-                apply_prelabels(meta, model, prelabels[safe])
-                applied["prelabels"] += 1
-            if safe in verdicts:
-                applied["auto_verdicts"] += apply_autolabel(meta, verdicts[safe],
-                                                            now)
-            if safe in clears:
-                applied["clear_auto"] += apply_clear_auto(meta)
-            model_says = str((disputes.get(safe) or {}).get("model_says", ""))
-            if model_says:
-                nano_conf = float(disputes[safe].get("nano_conf", 0))
-                applied["disputes"] += apply_dispute(meta, model_says,
-                                                     nano_conf, now)
-            side.write_text(json.dumps(meta))
-            index.upsert(side.stem)  # in-place edit: the dir mtime won't move
         return {"ok": True, **applied}
 
     return router

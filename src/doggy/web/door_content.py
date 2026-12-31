@@ -67,124 +67,101 @@ def door_page(ssl_port: int) -> str:
     return _PAGE.replace("__SSL_PORT__", str(ssl_port))
 
 
-# Server-templated with the https port. Same night-watch language as the
-# dashboard (dark, amber, serif wordmark; plain-language copy, no emoji).
+# Server-templated with the https port. Same look as the dashboard, in one file:
+# this page has to work before the device trusts anything else served here.
 _PAGE = """<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>watchdoggy &middot; secure this device</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>watchdoggy, secure this device</title>
+<link rel="icon" href="data:,">
 <style>
-  :root{
-    --night:#171310; --walnut:#211b15; --seam:#372e23;
-    --linen:#efe7d8; --stone:#9e9179; --lamp:#e2a23b; --lamp-soft:#f0be6b;
-    --serif:"Iowan Old Style","Palatino","Book Antiqua",Georgia,serif;
-    --sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
-    --mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
-  }
+  @font-face{font-family:"Archivo Black Condensed";src:url(/font.woff2) format("woff2");font-weight:900;font-display:block}
+  :root{color-scheme:light dark;--bg:#fff;--ink:#000;--quiet:#636363;--fill:#eee;--line:#dedede;
+        --show:"Archivo Black Condensed",Impact,"Arial Narrow",sans-serif}
+  @media (prefers-color-scheme:dark){:root{--bg:#000;--ink:#fff;--quiet:#a3a3a3;--fill:#2a2a2a;--line:#333}}
   *{box-sizing:border-box}
-  body{margin:0;background:var(--night);color:var(--linen);
-       font-family:var(--sans);line-height:1.55;
-       display:flex;justify-content:center;padding:2.2rem 1.1rem}
-  :focus-visible{outline:2px solid var(--lamp);outline-offset:2px;border-radius:4px}
-  main{width:100%;max-width:32rem}
-  .mark{font-family:var(--serif);font-style:italic;font-weight:500;
-        font-size:1.7rem;color:var(--linen)}
-  .sub{display:block;font-family:var(--mono);font-size:.62rem;letter-spacing:.24em;
-       text-transform:uppercase;color:var(--stone);margin-top:.3rem}
-  h1{font-size:1.35rem;font-weight:600;margin:1.6rem 0 .5rem}
-  p{color:var(--linen);margin:.55rem 0}
-  .muted{color:var(--stone);font-size:.92rem}
-  .card{background:var(--walnut);border:1px solid var(--seam);border-radius:10px;
-        padding:1.15rem 1.25rem;margin-top:1.4rem}
-  .status{font-family:var(--mono);font-size:.72rem;letter-spacing:.16em;
-          text-transform:uppercase;color:var(--lamp)}
-  ol{margin:.6rem 0 0;padding-left:1.2rem}
-  li{margin:.35rem 0;color:var(--linen)}
-  .platform{font-family:var(--mono);font-size:.62rem;letter-spacing:.14em;
-            text-transform:uppercase;color:var(--stone);margin-bottom:.35rem}
-  a.download,button{font-family:var(--sans);font-size:.95rem;font-weight:600;
-        display:inline-block;padding:.6rem 1.1rem;border-radius:8px;cursor:pointer;
-        text-decoration:none;background:var(--lamp);color:#1a130a;border:1px solid var(--lamp)}
-  a.download:hover,button:hover{background:var(--lamp-soft);border-color:var(--lamp-soft)}
-  .row{display:flex;gap:.7rem;flex-wrap:wrap;align-items:center;margin-top:1rem}
-  .hidden{display:none}
-  code{font-family:var(--mono);color:var(--lamp-soft);font-size:.85rem}
+  body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.41 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif}
+  main{max-width:560px;margin:0 auto;padding:20px 16px calc(40px + env(safe-area-inset-bottom))}
+  h1,h2,p,ol{margin:0;padding:0}
+  .mark,h1{font-family:var(--show);font-weight:900;text-transform:uppercase;letter-spacing:-.01em}
+  .mark{font-size:26px;line-height:1}
+  h1{font-size:min(23vw,132px);line-height:.8;margin:48px 0 24px -.02em}
+  h2{font-size:28px;line-height:1.2;letter-spacing:-.015em;margin:40px 0 0}
+  .quiet{color:var(--quiet);font-size:15px}
+  ol{list-style:none;counter-reset:n;margin:12px 0 20px}
+  li{counter-increment:n;display:flex;gap:14px;padding:12px 0;border-top:1px solid var(--line)}
+  li::before{content:counter(n);font-weight:700;min-width:12px}
+  .pill{display:flex;align-items:center;justify-content:center;width:100%;min-height:52px;border:0;border-radius:26px;padding:0 24px;
+        font:inherit;font-weight:600;text-decoration:none;cursor:pointer;background:var(--fill);color:var(--ink)}
+  .pill.go{background:var(--ink);color:var(--bg)}
+  :focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+  [hidden]{display:none!important}
+  #said{min-height:44px;padding:12px 0 20px}
+  #direct{overflow-wrap:anywhere;color:inherit}
 </style>
 </head>
 <body>
 <main>
-  <span class="mark">watchdoggy</span>
-  <span class="sub">night watch</span>
+  <p class="mark">watchdoggy</p>
+  <p id="checking" style="padding-top:48px">Checking the connection to your dashboard.</p>
 
-  <div id="checking" class="card">
-    <span class="status">Checking this device</span>
-    <p class="muted">Making sure the connection to the dashboard is secure. One moment.</p>
-  </div>
-
-  <section id="setup" class="hidden">
+  <section id="setup" hidden>
     <h1>Secure this device</h1>
-    <p>This device has not trusted the home certificate yet, so the dashboard
-       will not open securely. Install it once and the padlock stays normal
-       from then on. Nothing here talks to the internet.</p>
-
-    <div class="card">
-      <div class="platform" id="platform">Step 1</div>
-      <p>Download the home certificate, then trust it:</p>
-      <a class="download" id="download" href="/ca.pem">Download certificate</a>
-      <ol id="steps"></ol>
-    </div>
-
-    <div class="row">
-      <button id="again" type="button">Check again</button>
-      <span class="muted">or just finish the steps and this page notices on its own.</span>
-    </div>
-    <p class="muted" style="margin-top:1.1rem">Direct address once trusted:
-       <code id="direct"></code></p>
+    <p>Do this once on each phone or computer. Then the dashboard opens with a normal padlock. It all stays on your home network.</p>
+    <h2 id="platform"></h2>
+    <ol id="steps"></ol>
+    <a class="pill go" id="download" href="/ca.pem">Download certificate</a>
+    <p class="quiet" id="said" role="status">The dashboard opens by itself when the last step is done.</p>
+    <button class="pill" id="again" type="button">Check again</button>
+    <p class="quiet" style="margin-top:28px">Your dashboard is at <a id="direct"></a></p>
   </section>
 </main>
 
 <script>
   var SSL_PORT = __SSL_PORT__;
   var httpsBase = "https://" + location.hostname + ":" + SSL_PORT + "/";
-  var checking = document.getElementById("checking");
-  var setup = document.getElementById("setup");
-  document.getElementById("direct").textContent = httpsBase;
+  var $ = function(id){ return document.getElementById(id); };
+  $("direct").textContent = $("direct").href = httpsBase;
 
-  var ua = navigator.userAgent;
-  var isApple = /iPhone|iPad|Macintosh/.test(ua);
-  var isAndroid = /Android/.test(ua);
-  var dl = document.getElementById("download");
-  dl.setAttribute("href", isApple ? "/ca.mobileconfig" : "/ca.pem");
-
-  var stepsByPlatform = {
-    apple: ["Open the downloaded profile and let it install.",
-            "Open Settings, tap the profile at the top, and tap Install.",
-            "On iPhone or iPad, also open Settings, General, About, Certificate Trust Settings and turn it on."],
-    android: ["Open Settings, Security, Install a certificate, CA certificate.",
-              "Pick the file you just downloaded and confirm."],
-    other: ["Open the downloaded file.",
-            "When asked, trust it for identifying websites (set trust to Always)."]
+  // An iPad calls itself a Mac; only the iPad has a touch screen.
+  var ua = navigator.userAgent, mac = /Macintosh/.test(ua) && !(navigator.maxTouchPoints > 1);
+  var key = mac ? "mac" : /iPhone|iPad|Macintosh/.test(ua) ? "ios" : /Android/.test(ua) ? "android" : "other";
+  $("download").href = key === "mac" || key === "ios" ? "/ca.mobileconfig" : "/ca.pem";
+  var STEPS = {
+    ios: ["On this iPhone or iPad", "Download the certificate and tap Allow.",
+          "Open Settings, tap Profile Downloaded at the top, and tap Install.",
+          "In Settings, open General, About, Certificate Trust Settings and turn on watchdoggy."],
+    mac: ["On this Mac", "Download the certificate and open the file.",
+          "Open System Settings and search for \u201cprofiles\u201d.",
+          "Open the watchdoggy profile and click Install."],
+    android: ["On this Android device", "Download the certificate.",
+              "In Settings, search for \u201cCA certificate\u201d and choose to install one.",
+              "Pick the file you downloaded and confirm."],
+    other: ["On this computer", "Download the certificate and open the file.",
+            "When it asks, trust it for websites. Some systems call this \u201cAlways trust\u201d.",
+            "Close the browser completely and open this page again."]
   };
-  var key = isApple ? "apple" : (isAndroid ? "android" : "other");
-  document.getElementById("platform").textContent =
-    key === "apple" ? "iPhone, iPad, or Mac" : (key === "android" ? "Android" : "This device");
-  var ol = document.getElementById("steps");
-  stepsByPlatform[key].forEach(function(t){
-    var li = document.createElement("li"); li.textContent = t; ol.appendChild(li);
+  $("platform").textContent = STEPS[key][0];
+  STEPS[key].slice(1).forEach(function(t){
+    var li = document.createElement("li"), s = document.createElement("span");
+    s.textContent = t; li.appendChild(s); $("steps").appendChild(li);
   });
 
-  var done = false;
-  function showSetup(){ if(done) return; checking.classList.add("hidden"); setup.classList.remove("hidden"); }
-  function probe(){
+  function probe(asked){
     // An http page fetching this https URL fails at the TLS layer until the
     // CA is trusted; success means the padlock is clean, so send them in.
     fetch(httpsBase + "ping", {mode: "cors"})
-      .then(function(){ done = true; location.replace(httpsBase); })
-      .catch(function(){ showSetup(); });
+      .then(function(){ location.replace(httpsBase); })
+      .catch(function(){
+        $("checking").hidden = true;
+        $("setup").hidden = false;
+        if (asked === true) $("said").textContent = "Not trusted yet. Go through the steps once more.";
+      });
   }
-  document.getElementById("again").addEventListener("click", probe);
+  $("again").addEventListener("click", function(){ probe(true); });
   probe();
   setInterval(probe, 5000);
 </script>

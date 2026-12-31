@@ -59,7 +59,8 @@ src/doggy/
     thermal.py         ThermalGovernor: CPU temperature -> detect interval
     power.py           PowerMonitor: cached under-voltage flags from vcgencmd
   web/                 the LAN dashboard (FastAPI)
-    app.py             create_app + serve (plain http, or https + onboarding door) + GET /
+    app.py             create_app + serve (plain http, or https + onboarding door) + GET /;
+                       refuses changes and talk sockets sent by another website
     door.py            onboarding door on plain http: trust-probes the https side, serves the home CA
     door_content.py    the door's templated payloads: the HTML page + Apple .mobileconfig
     envfile.py         in-place .env writer for settings saved from the dashboard
@@ -67,7 +68,13 @@ src/doggy/
     routers/           one router per endpoint group: status, settings, events, sounds,
                        snooze, talk, soothing, speaker, training; dataset/ is a package
                        (sidecars vocabulary, browse, labeling, images) behind one build_router
-    static/            the single-page dashboard, label page, and training console
+    static/            the app: one page (index.html, app.css) and its ES modules in js/,
+                       served as they are, without a build step
+      state.js         status -> the one state the page shows; pure, tested in Node
+      stream.js        splits the live stream into pictures; tested in Node
+      live.js          polling, the one live picture, full screen, talk, snooze
+      rows.js          settings rows that save as you change them
+      home.js, label.js, training.js, settings.js   one module per page
 ```
 
 ## Applied patterns
