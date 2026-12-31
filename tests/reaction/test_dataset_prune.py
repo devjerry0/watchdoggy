@@ -1,11 +1,9 @@
 """The photo clean-up: which photos go, which stay, and who waits for whom."""
 import json
 import logging
-import shutil
 import threading
 import time
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -26,14 +24,6 @@ def _add(d, n, **meta):
 def _left(d):
     assert {p.stem for p in d.glob("*.jpg")} >= {p.stem for p in d.glob("*.json")}
     return [int(p.stem.removeprefix("sample_")) for p in sorted(d.glob("*.jpg"))]
-
-
-@pytest.fixture(autouse=True)
-def card(monkeypatch):
-    """A card with plenty of room; a test sets .free to change that."""
-    card = SimpleNamespace(free=10 * KEEP_FREE_BYTES)
-    monkeypatch.setattr(shutil, "disk_usage", lambda path: card)
-    return card
 
 
 def test_oldest_unlabeled_go_first_until_under_the_cap(tmp_path):
@@ -138,9 +128,12 @@ def test_a_full_card_lowers_the_limit(tmp_path, card, caplog):
     prune(tmp_path, 10**9, index, END)
     assert len(_left(tmp_path)) == 4                 # exactly enough room
     card.free = KEEP_FREE_BYTES - JPG
-    prune(tmp_path, 10**9, index, END)
+    with caplog.at_level(logging.INFO):
+        prune(tmp_path, 10**9, index, END)
     assert _left(tmp_path) == [101, 102, 103]        # one photo makes up for it
-    assert not caplog.records
+    record, = caplog.records                         # and the log says why it went
+    assert "deleted 1 unlabeled" in record.message and "left free" in record.message
+    caplog.clear()
     card.free = 0
     prune(tmp_path, 10**9, index, END)
     assert _left(tmp_path) == [102, 103]             # labels stay, card or no card

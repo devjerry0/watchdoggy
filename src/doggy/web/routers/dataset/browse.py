@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 
 from doggy.core.config import Settings
 from doggy.core.priority import WEB_WORKER_NICE, lower_thread_priority
-from doggy.reaction.dataset_prune import sidecar_writes
+from doggy.reaction.dataset_prune import sidecar_writes, storage_limit
 from doggy.web.routers.dataset.sidecars import (
     FRAME_FILTERS,
     matches,
@@ -83,10 +83,13 @@ def build_router(settings: Settings, index: SidecarIndex) -> APIRouter:
         for _, meta in sidecars:
             for r in meta.get("reasons", []):
                 by_reason[r] = by_reason.get(r, 0) + 1
+        used, cap = index.sample_bytes(), settings.dataset_cap_bytes
+        if used:  # there may be no folder yet
+            cap, _ = storage_limit(settings.dataset_dir, cap, used)
         fresh = {"gen": gen,
                  "stats": {"samples": len(sidecars),
-                           "bytes": index.sample_bytes(),
-                           "cap_bytes": settings.dataset_cap_bytes,
+                           "bytes": used,
+                           "cap_bytes": cap,
                            "by_reason": by_reason},
                  "counts": _chip_counts(sidecars)}
         memo = fresh
