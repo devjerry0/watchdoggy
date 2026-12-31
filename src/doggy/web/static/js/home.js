@@ -140,7 +140,7 @@ function updateWords({to, expect_s}) {
   return plain(`It installs ${esc(to)} and comes back by itself. Until then nothing guards the counter. Leave it plugged in.`, "",
     `<div class="eta"><progress aria-label="Update" max="100" value="${Math.min(97, Math.round(gone / expect_s * 100))}"></progress><p>${
       left > 90 ? `About ${Math.round(left / 60)} minutes left` : left > 45 ? "About a minute left" : left > 0 ? "Less than a minute left"
-      : left > -60 ? "Almost done" : "This takes longer than last time. If the new version doesn’t start, the old one comes back"}</p></div>`);
+      : left > -60 ? "Almost done" : "This takes longer than expected. If the new version doesn’t start, the old one comes back"}</p></div>`);
 }
 function words(s, key) {
   const last = live.lastSeen ? time(live.lastSeen) : "";

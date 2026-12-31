@@ -125,7 +125,7 @@ const picture = new Image();
 picture.alt = "Live picture of the counter";
 picture.draggable = false;
 const STALLED_MS = 15000;
-let spot = null, stream = null, shownAt = 0;
+let spot = null, stream = null, shownAt = 0, pictureAt = 0;   // shownAt also moves when a stream starts
 function stopPicture() { stream?.abort(); stream = null; }
 async function startPicture() {
   stopPicture();
@@ -146,7 +146,7 @@ async function startPicture() {
   }
 }
 function show(jpeg) {
-  shownAt = Date.now();
+  shownAt = pictureAt = Date.now();
   const old = picture.src;
   picture.src = URL.createObjectURL(new Blob([jpeg], {type: "image/jpeg"}));
   if (old) URL.revokeObjectURL(old);
@@ -204,7 +204,8 @@ onStatus(() => { if (full.open) count(); });
 /** Temperature and speed on the picture, for whoever turned them on in
  *  Settings. A picture that is not live has no numbers. */
 export function numbers() {
-  const s = live.s, on = localStorage.doggy_numbers === "1" && s && !live.moved && !LOOK[live.key].stopped, fps = on && (s.fps_avg || s.fps);
+  const s = live.s, now = Date.now(), fresh = now - pictureAt < SILENT_MS && now - live.lastSeen < 6000;   // "Reconnecting" after 6 s
+  const on = localStorage.doggy_numbers === "1" && s && fresh && !live.moved && !LOOK[live.key].stopped, fps = on && (s.fps_avg || s.fps);
   $$(".nums").forEach(e => {
     e.hidden = !on;
     put(e, on ? [s.undervolt_now ? "Low power" : "", s.temp_c == null ? "" : `${Math.round(s.temp_c)}°C`, `${fps || 0} FPS`].filter(Boolean).map(t => `<span>${t}</span>`).join("") : "");
