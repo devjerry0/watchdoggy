@@ -21,6 +21,7 @@ SETTINGS_DEFAULTS = {"epochs": 120, "batch": "auto", "freeze": 10,
                      "monthly_credits": 30,  # Modal starter free tier
                      "gpu": "auto",  # auto = trainer_daemon.env.AUTO_GPU (L40S)
                      "auto_update": True}  # daily GitHub release check
+UPDATE_LIMIT_S = 600  # the page gives up after the same time (state.js)
 _GPU_CHOICES = {"auto", "T4", "L4", "L40S", "A10G", "A100"}
 _BATCH_CHOICES = {"auto", 8, 16, 32, 64, 128}
 # auto = all 3 photometric copies per frame while the dataset is small, none
@@ -61,6 +62,19 @@ def queue_job(jobs_dir: Path, kind: str, params: dict) -> dict:
            "params": params}
     (jobs_dir / f"{job['id']}.json").write_text(json.dumps(job))
     return job
+
+
+def update_progress(jobs_dir: Path) -> dict | None:
+    """The software update being installed right now, for the page's countdown.
+    One small file, because every open page asks each second. After
+    UPDATE_LIMIT_S it counts as over: a power cut can leave the file behind."""
+    run = _read_json(jobs_dir / "update-progress.json")
+    try:
+        age = time.time() - run["started_at"]
+        found = {"to": run["to"], "age_s": round(age, 1), "expect_s": run["expect_s"]}
+    except (KeyError, TypeError):  # no install, or not a file the trainer wrote
+        return None
+    return found if 0 <= age < UPDATE_LIMIT_S else None
 
 
 def settings_path(jobs_dir: Path) -> Path:

@@ -5,19 +5,21 @@ import {LOOK, SILENT_MS, stateOf} from "./state.js";
 import {jpegs} from "./stream.js";
 
 // moved: a newer page took the live picture over
-export const live = {s: null, key: "loading", speaker: null, lastSeen: null, moved: false};
+// updateAt: when the update that is being installed began, on this phone's clock
+export const live = {s: null, key: "loading", speaker: null, lastSeen: null, moved: false, updateAt: null};
 export const hasPicture = () => !!picture.src;
 const listeners = new Set();
 export const onStatus = fn => listeners.add(fn);
 
 // ---- status ----
-let asking = false, turn = 0, failed = false, heard = Date.now(), saves = 0, timer, home = true, stale = false, wake;
+let asking = false, turn = 0, lost = 0, heard = Date.now(), saves = 0, timer, home = true, stale = false, wake;
 
 function tell(fresh) {
-  const key = stale ? "loading" : stateOf(live.s, {silentMs: failed ? Date.now() - heard : 0, speaker: live.speaker});
+  const key = stale ? "loading" : stateOf(live.s, {silentMs: lost ? Date.now() - heard : 0, speaker: live.speaker,
+    lost, updateMs: live.updateAt && Date.now() - live.updateAt});
   const was = live.key;
   live.key = key;
-  if (was === "dead" && key !== "dead") startPicture();
+  if (LOOK[was].gone && !LOOK[key].gone) startPicture();
   // A connection can die without a word. Pictures come every few seconds.
   else if (stream && !live.moved && Date.now() - shownAt > STALLED_MS && !LOOK[key].stopped) startPicture();
   if (fresh || key !== was) listeners.forEach(fn => fn(live.s, key, was));
@@ -33,18 +35,19 @@ export async function poll(anew) {
     // A setting saved while this was on its way is newer than the answer.
     if (live.s && saves !== before) s.settings = live.s.settings;
     live.s = s;
-    failed = false;
+    lost = 0;
     heard = Date.now();
     live.lastSeen = heard;
+    live.updateAt = s.updating ? heard - s.updating.age_s * 1000 : null;
     noticeVisits(s);
   } catch {
     if (mine !== turn) return;
-    failed = true;
+    lost++;
   }
   asking = stale = false;
   clearTimeout(wake);
   tell(true);
-  if (Date.now() - speakerAt > 30000 && !failed) pollSpeaker();
+  if (Date.now() - speakerAt > 30000 && !lost) pollSpeaker();
   if (document.hidden && !notifying()) return;
   timer = setTimeout(poll, document.hidden ? 5000 : home ? 1000 : 3000);
 }
@@ -139,7 +142,7 @@ async function startPicture() {
   } catch {
     // Broke off, or was stopped by the page. Only the first tries again, and
     // a device that doesn't answer is tried once it does (see tell).
-    if (mine === stream) setTimeout(() => { if (mine === stream && live.key !== "dead") startPicture(); }, 3000);
+    if (mine === stream) setTimeout(() => { if (mine === stream && !LOOK[live.key].gone) startPicture(); }, 3000);
   }
 }
 function show(jpeg) {
@@ -184,11 +187,11 @@ const PLURALS = {sandwich: "sandwiches", "wine glass": "wine glasses", knife: "k
 function count() {
   const s = live.s;
   if (!s) return;
-  const speakerOff = live.speaker?.connected === false, dead = live.key === "dead";
+  const speakerOff = live.speaker?.connected === false, dead = LOOK[live.key].gone;
   if (dead || speakerOff) hush();   // a disabled button never hears that it was let go
   $("#talk").disabled = dead || speakerOff;
   if (!talking) $("#talk").lastElementChild.textContent = speakerOff ? "Speaker is off" : "Hold to talk";
-  if (dead) { $("#fcount").textContent = `Last picture, ${time(live.lastSeen)}`; return; }
+  if (dead) { $("#fcount").textContent = live.key === "updating" ? "Paused for the update" : `Last picture, ${time(live.lastSeen)}`; return; }
   const kinds = s.settings.target_labels, animal = kinds.length === 1 ? kinds[0] : "animal";
   const seen = [s.targets ? plural(s.targets, animal) + (s.confidence ? ` (${Math.round(s.confidence * 100)}% sure)` : "") : "", s.people ? plural(s.people, "person", "people") : ""].filter(Boolean);
   const things = (s.on_counter || []).map(i => i.count > 1 ? `${i.count} ${PLURALS[i.label] || i.label + "s"}` : `a ${i.label}`.replace(/^a (?=[aeiou])/, "an "));

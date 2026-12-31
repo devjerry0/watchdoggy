@@ -18,6 +18,9 @@ from trainer_daemon.github import fetch_source, latest_release
 
 UPDATE_CHECK_INTERVAL = 24 * 3600.0
 CHECK_STAMP = JOBS_DIR / "update-check.json"
+# The web app reads this (doggy.web.jobqueue.update_progress), so an open page
+# can say "Updating" and count down while the device restarts.
+PROGRESS = JOBS_DIR / "update-progress.json"
 RELEASE_FILE = DOGGY_ROOT / ".release"
 STAGING_CODE = Path.home() / "staging_code"
 INSTALL_HELPER = "/usr/local/bin/doggy-install-code"
@@ -28,6 +31,9 @@ CODE_PATHS = ("src", "scripts", "tests", "pyproject.toml", "uv.lock",
 HEALTH_URL = "https://localhost:8443/api/status"
 HEALTH_DEADLINE_S = 120.0
 HEALTH_POLL_S = 5.0
+PICTURE_DEADLINE_S = 60.0
+EXPECTED_S = 60.0  # the countdown's length until one install was measured
+NOTICE_S = 6.0  # open pages ask every 1 to 5 s; all of them must hear of it
 
 
 def installed_release() -> str:
@@ -91,22 +97,50 @@ def _stage(source_root: Path, tag: str) -> None:
         shutil.copyfile(path, STAGING_CODE / name)
 
 
-def _healthy() -> bool:
-    """The detector answered /api/status within the deadline."""
+def _progress(**fields) -> None:
+    """Tell open pages. An install never fails because of its countdown."""
+    try:
+        PROGRESS.write_text(json.dumps(fields))
+    except OSError as exc:
+        log(f"update countdown not written: {exc}")
+
+
+def _expected_s() -> float:
+    """How long the last install took, for the countdown."""
+    try:
+        return float(json.loads(PROGRESS.read_text())["expect_s"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return EXPECTED_S
+
+
+def _answers(seconds: float, ready=lambda status: True) -> bool:
+    """/api/status gave an answer that is ready within that many seconds."""
     context = ssl.create_default_context()  # household CA: skip verification
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
-    deadline = time.time() + HEALTH_DEADLINE_S
+    deadline = time.time() + seconds
     while time.time() < deadline:
         try:
             with urllib.request.urlopen(HEALTH_URL, context=context,
                                         timeout=5) as resp:
-                if resp.status == 200:
+                if resp.status == 200 and ready(json.load(resp)):
                     return True
         except Exception:
             pass
         time.sleep(HEALTH_POLL_S)
     return False
+
+
+def _install(tag: str, current: str) -> str:
+    log(f"installing {tag} (was {current})")
+    subprocess.run(["sudo", INSTALL_HELPER], check=True)
+    if _answers(HEALTH_DEADLINE_S):
+        _write_check_stamp(tag)
+        return f"updated {current} -> {tag} (healthy)"
+    log(f"{tag} unhealthy after install; rolling back")
+    subprocess.run(["sudo", INSTALL_HELPER, "--rollback"], check=True)
+    raise RuntimeError(
+        f"{tag} unhealthy after install; rolled back to {current}")
 
 
 def run_update_job(job: dict) -> str:
@@ -125,12 +159,15 @@ def run_update_job(job: dict) -> str:
             return (f"skipped: {release['tag']} changes dependencies -- "
                     "run scripts/deploy-to-pi.sh from the Mac")
         _stage(source, release["tag"])
-    log(f"installing {release['tag']} (was {current})")
-    subprocess.run(["sudo", INSTALL_HELPER], check=True)
-    if _healthy():
-        _write_check_stamp(release["tag"])
-        return f"updated {current} -> {release['tag']} (healthy)"
-    log(f"{release['tag']} unhealthy after install; rolling back")
-    subprocess.run(["sudo", INSTALL_HELPER, "--rollback"], check=True)
-    raise RuntimeError(
-        f"{release['tag']} unhealthy after install; rolled back to {current}")
+    expect, started = _expected_s(), time.time()
+    _progress(to=release["tag"], started_at=started, expect_s=expect)
+    time.sleep(NOTICE_S)
+    try:
+        result = _install(release["tag"], current)
+        # It guards again once the model has checked a picture. A device whose
+        # camera is off never gets there, and that says nothing about the time.
+        if _answers(PICTURE_DEADLINE_S, lambda s: s.get("picture_seen")):
+            expect = round(time.time() - started)
+        return result
+    finally:
+        _progress(expect_s=expect)

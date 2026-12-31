@@ -94,7 +94,7 @@ onStatus((s, key, was) => {
   if (s && s.boot !== version) {
     // It restarted, maybe with a new version of this page.
     outdated = true;
-    if (page === "home" && !$("dialog[open]")) { settle(); return location.reload(); }
+    if (page === "home" && (!s.updating || s.picture_seen) && !$("dialog[open]")) { settle(); return location.reload(); }
   }
   if (key !== "loading") body.classList.remove("boot");
   if (body.dataset.state !== key || $("#state").dataset.text !== text) {
@@ -117,12 +117,12 @@ onStatus((s, key, was) => {
     thinBar();
   }
   const slow = live.lastSeen && Date.now() - live.lastSeen > 6000;
-  const tag = state.stopped ? `${hasPicture() ? "Last picture," : "No picture since"} ${time(key === "dead" || !s ? live.lastSeen || Date.now() : Date.now() - s.picture_age_s * 1000)}` : key === "loading" ? "Connecting" : slow ? "Reconnecting" : (live.moved ? "Open to resume" : "Live") + GROW;
+  const tag = key === "updating" ? "Paused for the update" : state.stopped ? `${hasPicture() ? "Last picture," : "No picture since"} ${time(key === "dead" || !s ? live.lastSeen || Date.now() : Date.now() - s.picture_age_s * 1000)}` : key === "loading" ? "Connecting" : slow ? "Reconnecting" : (live.moved ? "Open to resume" : "Live") + GROW;
   if (tag !== drawnTag) $("#tag").innerHTML = drawnTag = tag;
   const box = key === "dog" ? s.dog_box : null;
   if (JSON.stringify(box) !== boxOf) { boxOf = JSON.stringify(box); look(box); }
   // Everything that changes the device waits until it answers again.
-  $("#lside").inert = $(".acts").inert = key === "dead";
+  $("#lside").inert = $(".acts").inert = !!state.gone;
   if (s && !met) { met = true; if (page === "settings") settings.enter(read(new URL(location))[1]); }
 });
 

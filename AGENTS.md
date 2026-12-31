@@ -459,3 +459,13 @@ learnings here (e.g. via /ce-compound). Keep entries terse; cite code paths.
   sends `frame-ancestors 'none'`: inside another site's frame a click carries
   the dashboard's own `Origin`. That rules out embedding it, for example in a
   Home Assistant panel.
+- **2026-12-31 — A streaming response must yield even when it has nothing to
+  send.** Starlette drops a viewer who left only between two yields. Right
+  after a restart no picture comes, so `/stream.mjpg` kept the slots of pages
+  that had reloaded, and the newest-wins rule pushed out a viewer who was
+  still there ("Open to resume"). The loop now yields `b""`.
+- **2026-12-31 — A page learns of an update before the restart.**
+  `trainer_daemon/update.py` writes `jobs/update-progress.json` and waits
+  `NOTICE_S`, so open pages can count down while the server is gone
+  (`state.js` "updating", at most 10 minutes). After the restart the first
+  picture ends it.

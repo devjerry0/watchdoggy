@@ -1,6 +1,8 @@
 """Live-view fan-out: N dashboard tabs must cost one JPEG encode per new
 frame (not N), and a runaway number of tabs must be refused instead of
 starving the detector."""
+import asyncio
+
 import numpy as np
 
 from doggy.core.status import FrameBuffer
@@ -67,3 +69,20 @@ def test_stream_parts_carry_their_length(tmp_path, monkeypatch):
     length = int(head.rsplit(b"Content-Length: ", 1)[1])
     assert body[:2] == b"\xff\xd8" and body[length:] == b"\r\n"
     assert c.get("/stream.mjpg").headers["content-type"].startswith("multipart/")
+
+
+def test_a_viewer_who_left_is_noticed_without_a_new_picture(tmp_path, monkeypatch):
+    # The server can drop a viewer only between two yields. Right after a
+    # restart no picture comes, and reloading pages must not use up the slots.
+    router = status_router.build_router(None, FrameBuffer(), None, None, tmp_path)
+    stream = next(r.endpoint for r in router.routes if r.path == "/stream.mjpg")
+    waits = []
+
+    def sleep(_):
+        waits.append(1)
+        assert len(waits) < 5, "waited for a picture without a yield"
+    monkeypatch.setattr(status_router.time, "sleep", sleep)
+
+    async def first_part():
+        return await anext(stream(raw=True).body_iterator)
+    assert asyncio.run(first_part()) == b""

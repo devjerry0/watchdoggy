@@ -126,7 +126,8 @@ def create_app(settings: Settings, runtime: RuntimeSettings,
         return Response(status_code=204, headers={"Access-Control-Allow-Origin": "*"})
 
     app.include_router(
-        status_router.build_router(runtime, annotated_buffer, status, event_store))
+        status_router.build_router(runtime, annotated_buffer, status, event_store,
+                                   settings.jobs_dir))
     app.include_router(settings_router.build_router(runtime, save_env, event_store))
     app.include_router(events.build_router(settings, event_store))
     app.include_router(sounds.build_router(settings, runtime, alerter))
