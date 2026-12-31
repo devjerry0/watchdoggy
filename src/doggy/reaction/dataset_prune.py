@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -23,6 +24,9 @@ if TYPE_CHECKING:
 log = logging.getLogger("doggy")
 
 _MB = 1_048_576
+# Always left free on the card, whatever the cap says: a full card stops
+# updates, the event log and the system itself.
+KEEP_FREE_BYTES = 3 * 1024 ** 3
 
 # Held for one sidecar edit (sidecars.editing) or one deletion, so a label
 # can't arrive between the last look at a photo and its removal.
@@ -60,20 +64,28 @@ def delete_sample(image: Path) -> int:
     return freed
 
 
+def storage_limit(dataset_dir: Path, cap_bytes: int, used: int) -> tuple[int, str]:
+    """How many bytes the photos may take up now, and what decides that."""
+    card = used + shutil.disk_usage(dataset_dir).free - KEEP_FREE_BYTES
+    return min((cap_bytes, "the cap (DOGGY_DATASET_CAP_BYTES)"),
+               (max(0, card), f"what the card holds with {KEEP_FREE_BYTES // _MB} MB left free"))
+
+
 def prune(dataset_dir: Path, cap_bytes: int, index: SidecarIndex, before: str) -> None:
     """Only photos older than the stem ``before`` go: a newer one may still
     be waiting for its sidecar or its label."""
     started = time.monotonic()
     rows, sizes = index.snapshot(), index.sizes()
     total = sum(sizes.values())
-    if total <= cap_bytes:
+    limit, reason = storage_limit(dataset_dir, cap_bytes, total)
+    if total <= limit:
         return
     labeled = {stem for stem, meta in rows if _has_label(meta)}
     unlabeled = sorted(name for name in sizes if name.endswith(".jpg")
                        and name[:-4] not in labeled and name[:-4] < before)
     deleted = 0
     for name in unlabeled:
-        if total <= cap_bytes:
+        if total <= limit:
             break
         image = dataset_dir / name
         with sidecar_writes:
@@ -81,9 +93,9 @@ def prune(dataset_dir: Path, cap_bytes: int, index: SidecarIndex, before: str) -
                 total -= delete_sample(image)
                 deleted += 1
         time.sleep(LET_OTHERS_IN)
-    log.info("dataset: clean-up deleted %d unlabeled photos in %.1fs",
-             deleted, time.monotonic() - started)
-    if total > cap_bytes:
+    log.info("dataset: clean-up deleted %d unlabeled photos in %.1fs; the limit is %s",
+             deleted, time.monotonic() - started, reason)
+    if total > limit:
         log.warning(
-            "dataset: %d labeled frames are %d MB over the cap -- refusing to delete "
-            "labels; raise DOGGY_DATASET_CAP_BYTES", len(labeled), (total - cap_bytes) // _MB)
+            "dataset: %d labeled frames left and still %d MB over %s -- refusing to delete labels",
+            len(labeled), (total - limit) // _MB, reason)
