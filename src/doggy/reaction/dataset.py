@@ -158,9 +158,8 @@ class DatasetCapture:
                 sidecar["detections"] = detections
             write_image(stem)
             (self._dir / f"{stem}.json").write_text(json.dumps(sidecar))
-        except (OSError, RuntimeError):
-            # A full/failing SD card, or no room for another thread, must
-            # never crash the detect loop.
+        except OSError:
+            # A full/failing SD card must never crash the detect loop.
             log.exception("dataset: failed to save %s", what)
 
     def _start_prune(self, before: str) -> None:
@@ -170,9 +169,14 @@ class DatasetCapture:
         if now < self._next_prune_at or (self._pruner and self._pruner.is_alive()):
             return
         self._next_prune_at = now + self._prune_interval
-        self._pruner = threading.Thread(target=self._prune, args=(before,),
-                                        name="dataset-prune", daemon=True)
-        self._pruner.start()
+        pruner = threading.Thread(target=self._prune, args=(before,),
+                                  name="dataset-prune", daemon=True)
+        try:
+            pruner.start()
+        except RuntimeError:  # no memory for a thread: the photo still counts
+            log.exception("dataset: the clean-up did not start")
+            return
+        self._pruner = pruner
 
     def _prune(self, before: str) -> None:
         lower_thread_priority(BACKGROUND_NICE)
