@@ -13,10 +13,10 @@ from trainer_daemon.apply import (
     install_bundle,
     labeler_tag,
 )
-from trainer_daemon.billing import billing_summary, run_cost
-from trainer_daemon.cloud import batch, modal_run
+from trainer_daemon.billing import CLOUD_KINDS, billing_summary, run_cost
+from trainer_daemon.cloud import batch, gpu, modal_run
 from trainer_daemon.env import DEPLOYED_BUNDLE, DOGGY_ROOT, JOBS_DIR, log, settings
-from trainer_daemon.queue import jobs, queue_auto
+from trainer_daemon.queue import jobs, labels_since, queue_auto, sidecar_stats
 from trainer_daemon.update import run_update_job
 
 FALLBACK_FIRE_CONF = 0.7
@@ -24,6 +24,61 @@ FALLBACK_FIRE_CONF = 0.7
 # The cloud trains the labeler at its own LABELER_BATCH.
 LABELER_EPOCHS = 100
 LABELER_AUTO_SAMPLE = 8000
+LABELER_HAND_WEIGHT = 3  # each hand-labeled photo counts three times
+
+# What cloud jobs cost, in dollars. For the five L40S trainings from Oct 12 to
+# Dec 29 2026 this comes out 8 to 27% above what Modal charged.
+COST_MARGIN = 1.1
+TRAIN_COST_FIXED = 1.0  # start, photo set, exam
+# Per GPU: the price of a million photos trained (photos x epochs), and how
+# many million fit into a run before kitchen_training.hygiene.fit_epochs cuts
+# its epochs. Only the L40S and L4 prices are measured; the others are high.
+TRAIN_COST = {"L40S": (1.60, 10.7), "L4": (2.02, 4.6), "A100": (4.0, 4.6)}
+TRAIN_COST_UNMEASURED = (4.0, 1.8)
+MIN_EPOCHS = 15  # hygiene never cuts below this
+USUAL_FREEZE = 10  # the prices are for this many frozen layers or more
+UNFROZEN_FACTOR = 1.6  # fewer: 1.3 to 1.55 times the work on a Mac, not measured on an L40S
+SMALL_BATCH = 32  # below this, hygiene counts on proportionally slower training
+LABELER_COST_FACTOR = 5  # the big model learns about five times slower
+LABELER_MOST = {"L40S": 2.7}  # like the limits above
+LABELER_MOST_UNMEASURED = 1.2
+LABEL_COST_FIXED = 0.5
+LABEL_COST_PER_PHOTO = 0.00002
+# kitchen_training.build: copies per photo, and "auto" below 3,000 photos.
+AUGMENT_COPIES = {"all": 3, "one": 1, "off": 0}
+AUTO_ALL_VARIANTS_BELOW = 3000
+
+
+def job_cost(job: dict) -> float:
+    """What this job will cost in the cloud, from the photos on the device
+    now. A labeling pass that has to redo every photo after a labeler swap
+    costs more than this says; it saves its work as it goes."""
+    if job["kind"] not in CLOUD_KINDS:
+        return 0.0
+    unseen, by_hand, _ = sidecar_stats()
+    if job["kind"] == "prelabel":
+        return (LABEL_COST_FIXED + unseen * LABEL_COST_PER_PHOTO) * COST_MARGIN
+    params = job.get("params") or {}
+    price, most = TRAIN_COST.get(gpu(), TRAIN_COST_UNMEASURED)
+    labeled = labels_since(-1.0)  # also those without a time
+    if job["kind"] == "labeler":
+        price *= LABELER_COST_FACTOR
+        most = LABELER_MOST.get(gpu(), LABELER_MOST_UNMEASURED)
+        photos = (min(params.get("auto_sample", LABELER_AUTO_SAMPLE), labeled - by_hand)
+                  + by_hand * LABELER_HAND_WEIGHT)
+        epochs = params.get("epochs", LABELER_EPOCHS)
+    else:
+        recipe = {**settings(), **params}
+        speed = min(1.0, batch(job) / SMALL_BATCH)
+        price, most = price / speed, most * speed
+        if recipe["freeze"] < USUAL_FREEZE:
+            price *= UNFROZEN_FACTOR
+        copies = AUGMENT_COPIES.get(augment_mode(recipe["augment"]),
+                                    3 if labeled < AUTO_ALL_VARIANTS_BELOW else 0)
+        photos = labeled * (1 + copies) + by_hand
+        epochs = recipe["epochs"] * (2 if recipe.get("compare_init") is True else 1)
+    millions = min(photos * epochs / 1e6, max(most, photos * MIN_EPOCHS / 1e6))
+    return (TRAIN_COST_FIXED + millions * price) * COST_MARGIN
 
 
 def run_prelabel_job(job: dict) -> str:

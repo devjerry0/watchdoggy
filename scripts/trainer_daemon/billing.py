@@ -60,8 +60,9 @@ def _read_billing() -> dict | None:
         return None
 
 
-def credit_refusal(kind: str) -> str | None:
-    """Why a job of this kind must not start right now, or None to allow."""
+def credit_refusal(kind: str, need: float = 0.0) -> str | None:
+    """Why a job of this kind must not start right now, or None to allow.
+    need: what it will cost, in dollars (runs.job_cost)."""
     if kind not in CLOUD_KINDS:
         return None
     summary = _read_billing()
@@ -73,8 +74,14 @@ def credit_refusal(kind: str) -> str | None:
                 "this month -- cloud jobs paused")
     used = float(summary.get("metered_cost", 0.0))
     budget = float(env.settings().get("monthly_credits", 0))
-    if used < budget:
-        return None
+    left = budget - used
+    if left > 0:
+        # Modal stops a run at the limit and its result is lost (Dec 29 2026:
+        # $16 gone after the last epoch).
+        if need <= left:
+            return None
+        return (f"refused: it would cost about ${need:.2f}, and ${left:.2f} of "
+                f"this month's ${budget:.0f} is left.")
     return (f"refused: no Modal credits left (${used:.2f} used of "
             f"${budget:.0f}/month) -- cloud jobs resume when the cycle "
             "resets or monthly credits is raised in settings")

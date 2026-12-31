@@ -3,6 +3,7 @@ overlays, and the auto rules that synthesize jobs when the queue is empty."""
 from __future__ import annotations
 
 import json
+import os
 import time
 
 from trainer_daemon.billing import credit_refusal
@@ -63,6 +64,16 @@ def failure_backoff(existing: list[dict], kind: str, now: float) -> float | None
     return remaining if remaining > 0 else None
 
 
+def skipped_lately(existing: list[dict], kind: str, now: float) -> bool:
+    """The credit left did not cover an automatic job of this kind in the
+    last day. The daemon looks every 30 minutes; one entry a day on the
+    training page is enough. A stamp from the future doesn't count: the Pi's
+    clock can be wrong after a power cut."""
+    return any(j.get("kind") == kind and j.get("status") == "refused" and j.get("auto")
+               and 0 <= now - j.get("updated_at", 0.0) < SECONDS_PER_DAY
+               for j in existing)
+
+
 def jobs() -> list[dict]:
     found = []
     for path in sorted(JOBS_DIR.glob("job_*.json")):
@@ -74,7 +85,12 @@ def jobs() -> list[dict]:
             continue
         result_path = path.with_name(f"{path.stem}.result.json")
         if result_path.is_file():
-            job.update(json.loads(result_path.read_text()))
+            try:
+                job.update(json.loads(result_path.read_text()))
+            except ValueError:
+                # Emptied by a power cut. This job had started and may be paid
+                # for, so it must not start again: the daemon ends it as stale.
+                job["status"] = "running"
         found.append(job)
     return found
 
@@ -83,7 +99,16 @@ def write_result(job_id: str, status: str, detail: str,
                  extra: dict | None = None) -> None:
     payload = {"status": status, "detail": detail, "updated_at": time.time()}
     payload.update(extra or {})
-    (JOBS_DIR / f"{job_id}.result.json").write_text(json.dumps(payload))
+    # Replaced whole, and on the card before this returns, together with the
+    # job itself: after a power cut a job without its "running" would start,
+    # and be paid for, a second time.
+    unfinished = JOBS_DIR / f"{job_id}.result.tmp"
+    with open(unfinished, "w") as file:
+        file.write(json.dumps(payload))
+        file.flush()
+        os.fsync(file.fileno())  # raises on a failing card, os.sync doesn't
+    os.replace(unfinished, JOBS_DIR / f"{job_id}.result.json")
+    os.sync()
 
 
 def sidecar_stats() -> tuple[int, int, float]:
@@ -99,7 +124,7 @@ def sidecar_stats() -> tuple[int, int, float]:
         if not meta.get("human_label"):
             continue
         labeled += 1
-        newest = max(newest, meta.get("labeled_at", 0.0))
+        newest = max(newest, meta.get("labeled_at") or 0.0)
     return missing, labeled, newest
 
 
@@ -113,8 +138,9 @@ def labels_since(when: float) -> int:
             meta = json.loads(sidecar.read_text())
         except (OSError, ValueError):
             continue
-        human = meta.get("human_label") and meta.get("labeled_at", 0.0) > when
-        auto = (meta.get("auto_label") or {}).get("labeled_at", 0.0) > when
+        human = meta.get("human_label") and (meta.get("labeled_at") or 0.0) > when
+        auto = meta.get("auto_label")
+        auto = auto and (auto.get("labeled_at") or 0.0) > when
         count += bool(human or auto)
     return count
 
@@ -151,7 +177,7 @@ def synthesize_job(existing: list[dict]) -> dict | None:
                  and last_prelabel < last_nightly_slot(conf["nightly_prelabel_hour"])
                  and now - last_prelabel >= conf["label_interval_hours"]
                  * SECONDS_PER_HOUR - SCHEDULE_SLACK)
-    if label_due:
+    if label_due and not skipped_lately(existing, "prelabel", now):
         if label_wait is None:
             return queue_auto("prelabel",
                               f"weekly: {missing} new frames to label")
@@ -168,7 +194,8 @@ def synthesize_job(existing: list[dict]) -> dict | None:
     if ((just_labeled or missing == 0 or label_wait is not None)
             and now - last_train >= conf["train_interval_hours"]
             * SECONDS_PER_HOUR - SCHEDULE_SLACK
-            and new_labels >= conf["min_new_labels"]):
+            and new_labels >= conf["min_new_labels"]
+            and not skipped_lately(existing, "train", now)):
         wait = failure_backoff(existing, "train", now)
         if wait is None:
             return queue_auto("train",

@@ -8,7 +8,7 @@ from trainer_daemon.billing import credit_refusal, write_billing
 from trainer_daemon.clock import sync_clock
 from trainer_daemon.env import JOBS_DIR, STALE_RUNNING, log
 from trainer_daemon.queue import jobs, synthesize_job, write_result
-from trainer_daemon.runs import RUNNERS
+from trainer_daemon.runs import RUNNERS, job_cost
 
 
 def _pipeline_alive() -> bool:
@@ -61,18 +61,19 @@ def main() -> int:
         log("nothing to do")
         return 0
 
-    refusal = credit_refusal(job["kind"])
-    if refusal is not None:
-        log(f"job {job['id']} {refusal}")
-        # "refused" (not "failed"): no-credits must never masquerade as
-        # "cloud broken" -- it would arm the failure backoff and banner.
-        write_result(job["id"], "refused", refusal)
-        return 0
-
-    log(f"running {job['kind']} job {job['id']}")
     started = time.time()
-    write_result(job["id"], "running", "")
-    try:
+    try:  # the estimate too: a job it can't handle would block every later one
+        refusal = credit_refusal(job["kind"], job_cost(job))
+        if refusal is not None:
+            if not job.get("auto"):
+                refusal = refusal.rstrip(".") + ". Start it again once there is enough."
+            log(f"job {job['id']} {refusal}")
+            # "refused" (not "failed"): no-credits must never masquerade as
+            # "cloud broken" -- it would arm the failure backoff and banner.
+            write_result(job["id"], "refused", refusal)
+            return 0
+        log(f"running {job['kind']} job {job['id']}")
+        write_result(job["id"], "running", "")
         detail = RUNNERS[job["kind"]](job)
     except Exception as exc:
         log(f"job {job['id']} FAILED: {exc}")
