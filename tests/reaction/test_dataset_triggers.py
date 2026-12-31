@@ -1,4 +1,5 @@
 import json
+import threading
 
 import numpy as np
 
@@ -181,7 +182,6 @@ def test_prune_runs_once_per_interval_not_per_save(tmp_path, monkeypatch):
 
 
 def test_the_detect_loop_never_waits_for_the_clean_up(tmp_path, monkeypatch):
-    import threading
     from doggy.reaction import dataset as ds
     finish, started = threading.Event(), []
     monkeypatch.setattr(ds, "prune", lambda *a: started.append(1) or finish.wait(10))
