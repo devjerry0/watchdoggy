@@ -1,4 +1,5 @@
 import json
+import threading
 
 import numpy as np
 
@@ -181,7 +182,6 @@ def test_prune_runs_once_per_interval_not_per_save(tmp_path, monkeypatch):
 
 
 def test_the_detect_loop_never_waits_for_the_clean_up(tmp_path, monkeypatch):
-    import threading
     from doggy.reaction import dataset as ds
     finish, started = threading.Event(), []
     monkeypatch.setattr(ds, "prune", lambda *a: started.append(1) or finish.wait(10))
@@ -198,10 +198,11 @@ def test_the_detect_loop_never_waits_for_the_clean_up(tmp_path, monkeypatch):
 def test_no_room_for_a_thread_does_not_stop_detection(tmp_path, monkeypatch):
     c = _capture(tmp_path)
 
-    def full(before):
+    def full(thread):
         raise RuntimeError("can't start new thread")
-    monkeypatch.setattr(c, "_start_prune", full)
+    monkeypatch.setattr(threading.Thread, "start", full)
     c.on_frame(_img(), _analysis(targets=[Detection("dog", 0.5, (0, 0, 4, 4))]), 10.0, _cfg())
+    assert len(_samples(tmp_path)) == 1
 
 
 def test_a_failed_write_still_starts_the_clean_up(tmp_path, monkeypatch):

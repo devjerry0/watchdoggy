@@ -303,4 +303,4 @@ export async function endSnooze() {
   catch (error) { toast(`Still snoozed. ${why(error)}`); }
 }
 
-setInterval(() => tell(false), 1000);   // the silence keeps growing between answers
+setInterval(() => { tell(false); numbers(); }, 1000);   // the silence keeps growing between answers
