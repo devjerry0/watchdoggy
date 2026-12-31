@@ -88,8 +88,8 @@ def jobs() -> list[dict]:
             try:
                 job.update(json.loads(result_path.read_text()))
             except ValueError:
-                # Emptied by a power cut. It had started and may be paid for,
-                # so it must not run again: the daemon ends it as stale.
+                # Emptied by a power cut. This job had started and may be paid
+                # for, so it must not start again: the daemon ends it as stale.
                 job["status"] = "running"
         found.append(job)
     return found
@@ -99,10 +99,19 @@ def write_result(job_id: str, status: str, detail: str,
                  extra: dict | None = None) -> None:
     payload = {"status": status, "detail": detail, "updated_at": time.time()}
     payload.update(extra or {})
-    # Replaced whole: a finished training whose result is torn would run again.
+    # Replaced whole and on the card before this returns: after a power cut a
+    # job without its "running" would start, and be paid for, a second time.
     unfinished = JOBS_DIR / f"{job_id}.result.tmp"
-    unfinished.write_text(json.dumps(payload))
+    with open(unfinished, "w") as file:
+        file.write(json.dumps(payload))
+        file.flush()
+        os.fsync(file.fileno())
     os.replace(unfinished, JOBS_DIR / f"{job_id}.result.json")
+    folder = os.open(JOBS_DIR, os.O_RDONLY)
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
 
 
 def sidecar_stats() -> tuple[int, int, float]:
@@ -118,7 +127,7 @@ def sidecar_stats() -> tuple[int, int, float]:
         if not meta.get("human_label"):
             continue
         labeled += 1
-        newest = max(newest, meta.get("labeled_at", 0.0))
+        newest = max(newest, meta.get("labeled_at") or 0.0)
     return missing, labeled, newest
 
 
@@ -132,8 +141,8 @@ def labels_since(when: float) -> int:
             meta = json.loads(sidecar.read_text())
         except (OSError, ValueError):
             continue
-        human = meta.get("human_label") and meta.get("labeled_at", 0.0) > when
-        auto = (meta.get("auto_label") or {}).get("labeled_at", 0.0) > when
+        human = meta.get("human_label") and (meta.get("labeled_at") or 0.0) > when
+        auto = ((meta.get("auto_label") or {}).get("labeled_at") or 0.0) > when
         count += bool(human or auto)
     return count
 

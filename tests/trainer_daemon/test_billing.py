@@ -100,6 +100,8 @@ def test_the_estimate_follows_the_recipe(tmp_path, monkeypatch):
     assert runs.job_cost({"kind": "train", "params": {"compare_init": True}}) > full
     assert runs.job_cost({"kind": "train", "params": {"augment": "one"}}) > full
     assert runs.job_cost({"kind": "train", "params": {"batch": 8}}) > full
+    assert runs.job_cost({"kind": "train", "params": {"freeze": 0}}) > 1.4 * full
+    assert runs.job_cost({"kind": "train", "params": {"freeze": 23}}) == full
     assert runs.job_cost({"kind": "update"}) == 0
     assert _photos(monkeypatch, 40000, unseen=2000).job_cost({"kind": "prelabel"}) < 1
     probe = _photos(monkeypatch, 40000, by_hand=732).job_cost(
@@ -250,6 +252,46 @@ def test_dropped_labeler_run_collects_with_the_labeler_kind(monkeypatch, tmp_pat
     cloud.modal_run("kickoff_labeler", ["--out-dir", "/tmp/z"], "job_1")
     assert calls[1][calls[1].index("--call-id") + 1] == "fc-123"
     assert calls[1][calls[1].index("--kind") + 1] == "labeler"
+
+
+def _one_job(tmp_path, monkeypatch, **job):
+    from trainer_daemon import daemon, queue
+    for module in (queue, daemon):
+        monkeypatch.setattr(module, "JOBS_DIR", tmp_path)
+    monkeypatch.setattr(daemon, "synthesize_job", lambda existing: None)
+    monkeypatch.setattr(daemon, "sync_clock", lambda: None)
+    monkeypatch.setattr(daemon, "write_billing", lambda: None)
+    (tmp_path / "job_1.json").write_text(json.dumps(
+        {"id": "job_1", "kind": "train", "status": "queued", "requested_at": 1.0, **job}))
+    return daemon, queue
+
+
+def test_a_job_that_cannot_be_estimated_does_not_block_the_next_ones(tmp_path, monkeypatch):
+    _seed(tmp_path, monkeypatch, None)
+    daemon, queue = _one_job(tmp_path, monkeypatch)
+
+    def broken(job):
+        raise TypeError("odd label file")
+    monkeypatch.setattr(daemon, "job_cost", broken)
+    assert daemon.main() == 1
+    job, = queue.jobs()
+    assert job["status"] == "failed" and "odd label file" in job["detail"]
+
+
+def test_a_job_you_started_says_to_start_it_again(tmp_path, monkeypatch):
+    _seed(tmp_path, monkeypatch,
+          {"metered_cost": 16.25, "billed_cost": 0.0, "credits_used": 16.25})
+    _photos(monkeypatch, 80000)
+    daemon, queue = _one_job(tmp_path, monkeypatch)
+    assert daemon.main() == 0
+    assert queue.jobs()[0]["detail"].endswith("is left. Start it again once there is enough.")
+
+
+def test_a_label_without_a_time_is_counted(tmp_path, monkeypatch):
+    from trainer_daemon import queue
+    monkeypatch.setattr(queue, "DATASET_DIR", tmp_path)
+    (tmp_path / "sample_1.json").write_text('{"human_label": "dog", "labeled_at": null}')
+    assert queue.sidecar_stats() == (1, 1, 0.0) and queue.labels_since(1.0) == 0
 
 
 def test_an_empty_result_file_neither_stops_the_trainer_nor_runs_the_job_twice(tmp_path, monkeypatch):

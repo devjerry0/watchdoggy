@@ -81,8 +81,7 @@ def credit_refusal(kind: str, need: float = 0.0) -> str | None:
         if need <= left:
             return None
         return (f"refused: it would cost about ${need:.2f}, and ${left:.2f} of "
-                f"this month's ${budget:.0f} is left. Skipped until there is "
-                "more credit.")
+                f"this month's ${budget:.0f} is left.")
     return (f"refused: no Modal credits left (${used:.2f} used of "
             f"${budget:.0f}/month) -- cloud jobs resume when the cycle "
             "resets or monthly credits is raised in settings")
