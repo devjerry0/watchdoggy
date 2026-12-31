@@ -8,6 +8,7 @@ from doggy.reaction.sound import SoundReaction, build_alerter
 from doggy.reaction.hub import ReactionHub, SafeReaction
 from doggy.reaction.clips import ClipBuffer, ClipService
 from doggy.reaction.dataset import DatasetCapture
+from doggy.reaction.dataset_prune import sidecar_writes
 from doggy.reaction.outcome import OutcomeWatcher
 from doggy.reaction.recorder import Recorder
 from doggy.reaction.soothing import SoothingPlayer
@@ -25,6 +26,7 @@ from doggy.decision.gate import FireGate
 from doggy.core.runtime import RuntimeSettings
 from doggy.core.settings_store import load_tunables
 from doggy.core.status import FrameBuffer, StatusStore
+from doggy.web.sidecar_index import SidecarIndex
 
 
 def main() -> None:
@@ -64,7 +66,8 @@ def main() -> None:
         event_store, event_store.dir, ClipBuffer(settings.clip_window_seconds), runtime)
     soothing = SoothingPlayer(runtime, settings.soothing_dir, status)
     outcome = OutcomeWatcher(event_store, gate, alerter, runtime)
-    dataset = DatasetCapture(settings.dataset_dir, settings.dataset_cap_bytes, runtime)
+    dataset = DatasetCapture(settings.dataset_dir, settings.dataset_cap_bytes, runtime,
+                             SidecarIndex(settings.dataset_dir))
     # Reactions fan out on a catch; each is wrapped so one failure can't stop the
     # others or kill the detect loop. ClipService registers its pending clip here;
     # OutcomeWatcher opens the incident it measures per-frame; SoothingPlayer
@@ -102,6 +105,9 @@ def main() -> None:
     # worker thread: give it a bounded moment so the event log isn't left
     # with a dangling clip reference.
     clip_service.drain(timeout=20)
+    # Taken and kept: the exit kills the web and clean-up threads, and one
+    # stopped inside a label's write leaves an empty file.
+    sidecar_writes.acquire(timeout=20)
     log.info("doggy stopped")
 
 

@@ -78,9 +78,10 @@ def build_router(settings: Settings, index: SidecarIndex) -> APIRouter:
                         nano_conf = float(disputes[safe].get("nano_conf", 0))
                         applied["disputes"] += apply_dispute(meta, model_says,
                                                              nano_conf, now)
-            except json.JSONDecodeError:
-                # A power cut mid-write leaves an empty sidecar (Oct 2026);
-                # one bad file must not drop the rest of the batch.
+            except (json.JSONDecodeError, HTTPException):
+                # A power cut mid-write leaves an empty sidecar (Oct 2026),
+                # and the clean-up can remove a photo right now; one of
+                # them must not drop the rest of the batch.
                 applied["missing"] += 1
         return {"ok": True, **applied}
 

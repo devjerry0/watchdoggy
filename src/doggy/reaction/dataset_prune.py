@@ -1,53 +1,89 @@
-"""Capped-storage pruning for the training dataset: labels are sacred.
+"""Clean-up of the training photos: labels are sacred.
 
 Oldest UNLABELED samples go first; labeled frames are never deleted. The
 old blind oldest-first prune silently ate months of human labels when
 capture outgrew the cap (found 2026-08-25 as a collapsing exam count;
-restored from backups). If labeled frames alone exceed the cap, log
-loudly and stop rather than eat them."""
+restored from backups). If labeled frames alone exceed the limit, log
+loudly and stop rather than eat them.
+
+What is labeled and how big the files are comes from the SidecarIndex, so
+the only sidecars opened are those of photos about to go."""
 from __future__ import annotations
 
 import json
 import logging
+import threading
+import time
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from doggy.web.sidecar_index import SidecarIndex
 
 log = logging.getLogger("doggy")
 
 _MB = 1_048_576
 
+# Held for one sidecar edit (sidecars.editing) or one deletion, so a label
+# can't arrive between the last look at a photo and its removal.
+sidecar_writes = threading.Lock()
+# A thread that frees a lock and takes it again at once keeps everyone else
+# out: a label being saved would wait for the whole clean-up.
+LET_OTHERS_IN = 0.002
 
-def _is_labeled(sidecar: Path) -> bool:
-    try:
-        meta = json.loads(sidecar.read_text())
-    except (OSError, ValueError):
-        return False
+
+def _has_label(meta: dict) -> bool:
     return bool(meta.get("human_label") or meta.get("auto_label"))
 
 
+def _may_delete(sidecar: Path) -> bool:
+    """The last look at a photo's own file. No sidecar means nobody ever
+    judged the photo. One that can't be read may have held a label (a power
+    cut during a write leaves it empty), so its photo stays."""
+    try:
+        return not _has_label(json.loads(sidecar.read_text()))
+    except FileNotFoundError:
+        return True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def delete_sample(image: Path) -> int:
-    """Remove one sample (frame + sidecar); returns the bytes freed."""
+    """Remove one sample (frame + sidecar); returns the bytes freed. The
+    sidecar goes first: if the power goes in between, the frame left behind
+    is an unlabeled one, and the limit removes it some day."""
     freed = 0
-    for p in (image, image.with_suffix(".json")):
+    for p in (image.with_suffix(".json"), image):
         if p.is_file():
             freed += p.stat().st_size
             p.unlink()
     return freed
 
 
-def prune(dataset_dir: Path, cap_bytes: int) -> None:
-    samples = sorted(dataset_dir.glob("sample_*.jpg"))
-    total = sum(p.stat().st_size for p in dataset_dir.glob("sample_*")
-                if p.is_file())
-    skipped_labeled = 0
-    for image in samples:
+def prune(dataset_dir: Path, cap_bytes: int, index: SidecarIndex, before: str) -> None:
+    """Only photos older than the stem ``before`` go: a newer one may still
+    be waiting for its sidecar or its label."""
+    started = time.monotonic()
+    rows, sizes = index.snapshot(), index.sizes()
+    total = sum(sizes.values())
+    if total <= cap_bytes:
+        return
+    labeled = {stem for stem, meta in rows if _has_label(meta)}
+    unlabeled = sorted(name for name in sizes if name.endswith(".jpg")
+                       and name[:-4] not in labeled and name[:-4] < before)
+    deleted = 0
+    for name in unlabeled:
         if total <= cap_bytes:
-            return
-        if _is_labeled(image.with_suffix(".json")):
-            skipped_labeled += 1
-            continue
-        total -= delete_sample(image)
+            break
+        image = dataset_dir / name
+        with sidecar_writes:
+            if _may_delete(image.with_suffix(".json")):
+                total -= delete_sample(image)
+                deleted += 1
+        time.sleep(LET_OTHERS_IN)
+    log.info("dataset: clean-up deleted %d unlabeled photos in %.1fs",
+             deleted, time.monotonic() - started)
     if total > cap_bytes:
         log.warning(
-            "dataset: %d labeled frames exceed the cap by %d MB -- "
-            "refusing to delete labels; raise DOGGY_DATASET_CAP_BYTES",
-            skipped_labeled, (total - cap_bytes) // _MB)
+            "dataset: %d labeled frames are %d MB over the cap -- refusing to delete "
+            "labels; raise DOGGY_DATASET_CAP_BYTES", len(labeled), (total - cap_bytes) // _MB)
