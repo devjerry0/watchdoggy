@@ -26,6 +26,7 @@
     <div class="pic live" id="live">
       <svg class="x" viewBox="0 0 640 480" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0 640 480M640 0 0 480"/></svg>
       <span class="tag" id="tag"></span>
+      <span class="tag nums num" hidden></span>
       <button class="open" id="open" aria-label="Open the live picture"></button>
     </div>
     <div class="side">
@@ -99,7 +100,7 @@
 <dialog class="sheet" id="snooze" aria-labelledby="sn-t"><h2 class="title" id="sn-t">Snooze</h2><p class="quiet">No sound will play. It goes back on guard by itself.</p><div class="rows" id="sn-rows"></div><button class="pill" data-close style="background:none">Cancel</button></dialog>
 <dialog class="sheet" id="ask" aria-labelledby="ask-t"><h2 class="title" id="ask-t"></h2><p class="quiet" id="ask-p"></p><div class="pills" style="margin-top:20px"><button class="pill" data-close>Cancel</button><button class="pill go" id="ask-ok"></button></div></dialog>
 <dialog class="sheet paper" id="paper" aria-labelledby="paper-t"><h2 class="title" id="paper-t"></h2><pre id="paper-p" tabindex="0"></pre><button class="pill" data-close>Close</button></dialog>
-<dialog class="full" id="full" aria-label="Live picture"><div id="fall"><div class="pic live" id="fpic"><svg class="poly" viewBox="0 0 640 480" preserveAspectRatio="none" aria-hidden="true" hidden><polygon/></svg></div>
+<dialog class="full" id="full" aria-label="Live picture"><div id="fall"><div class="pic live" id="fpic"><svg class="poly" viewBox="0 0 640 480" preserveAspectRatio="none" aria-hidden="true" hidden><polygon/></svg><span class="tag nums num" hidden></span></div>
   <div class="ctl"><span id="fcount" class="num"></span><span class="pills"><button class="pill slim" id="talk"><span class="wave" hidden><i></i><i></i><i></i><i></i></span><span>Hold to talk</span></button><button class="pill slim" id="farea" aria-pressed="false">Watch area</button><button class="pill slim" id="fkiosk">Fill the screen</button><button class="pill slim go" data-close autofocus>Close</button></span></div></div></dialog>
 <div class="toast" id="toast" role="status"></div>
 <div class="vh" id="say" role="status"></div>

@@ -1,6 +1,6 @@
 // Settings: groups of rows, the schedules and the watch area.
 import {$, $$, api, ask, CHEV, cropped, esc, plural, put, size, time, toast, wide, why} from "./core.js";
-import {aNoun, area, corners, live, noun, notifying, onStatus, patch, pollSpeaker, showPicture} from "./live.js";
+import {aNoun, area, corners, live, noun, notifying, numbers, onStatus, patch, pollSpeaker, showPicture} from "./live.js";
 import {deleteAllVisits, lab, onVisits, soundName, visits} from "./home.js";
 import {bindRows, drawRows} from "./rows.js";
 import {LOOK} from "./state.js";
@@ -18,6 +18,7 @@ const VIRTUAL = {
   volume: () => x.volume?.volume ?? 0,
   notify: notifying,
   update: () => x.training?.settings?.auto_update !== false,
+  numbers: () => localStorage.doggy_numbers === "1",
 };
 const val = k => VIRTUAL[k] ? VIRTUAL[k]() : S()[k];
 
@@ -45,6 +46,7 @@ async function store(k, v) {
     return;
   }
   if (k === "update") { x.training = {...x.training, ...await api("/api/training/settings", {auto_update: v})}; return; }
+  if (k === "numbers") { localStorage.doggy_numbers = v ? "1" : ""; return numbers(); }
   // Pairs that only make sense in order move together.
   const change = {[k]: v};
   if (k === "cooldown_min_seconds" && v > c.cooldown_max_seconds) change.cooldown_max_seconds = v;
@@ -190,7 +192,8 @@ const GROUPS = [
       {h: live.key === "dead" ? `At ${time(live.lastSeen)}, when it last answered` : "", rows: [
         {is: "value", l: "Temperature", v: s.temp_c == null ? "Unknown" : `${Math.round(s.temp_c)}°C, ${s.temp_c >= 80 ? "hot" : s.temp_c >= 74 ? "warm" : "normal"}${cooling ? ". It checks less often to cool down" : ""}`},
         {is: "value", l: "Power", v: s.undervolt_now ? "Too low. Use the supply it came with" : s.undervolt_since_boot ? "Good now, but it dipped earlier" : s.undervolt_now === false ? "Good" : "Unknown"},
-        {is: "value", l: "Pictures checked", v: s.fps_avg || s.fps ? `${s.fps_avg || s.fps} a second` : "None yet"}]},
+        {is: "value", l: "Pictures checked", v: s.fps_avg || s.fps ? `${s.fps_avg || s.fps} a second` : "None yet"},
+        {is: "switch", k: "numbers", l: "Show on the live picture", d: "Temperature and pictures per second (FPS). Only on this phone or computer."}]},
       l && {h: "WiFi", rows: [
         {is: "value", l: "Connection", v: x.wifi.repick_pending ? "Looking for a better one" : !l.node ? "Not connected" : `${signal(l.signal_dbm)}, ${l.freq_mhz > 4000 ? "5" : "2.4"} GHz`, d: l.node ? `${l.signal_dbm} dBm, access point ${l.node.slice(-5)}` : ""},
         !x.wifi.repick_pending && {is: "act", k: "repick", l: "Find a better connection"}], f: "Use this after you move the device or the router."},
