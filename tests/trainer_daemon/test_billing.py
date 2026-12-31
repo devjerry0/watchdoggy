@@ -6,6 +6,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
 from trainer_daemon import billing, env  # noqa: E402
@@ -222,7 +224,6 @@ def test_dropped_connection_collects_the_result_by_call_id(monkeypatch, tmp_path
 
 def test_failure_before_the_cloud_call_still_fails(monkeypatch, tmp_path):
     import subprocess
-    import pytest
     cloud, calls = _fake_modal(monkeypatch, tmp_path, fail_first=True, write_call=False)
     with pytest.raises(subprocess.CalledProcessError):
         cloud.modal_run("kickoff_prelabels", ["--out-dir", "/tmp/x"], "job_1")
@@ -291,18 +292,34 @@ def test_a_label_without_a_time_is_counted(tmp_path, monkeypatch):
     from trainer_daemon import queue
     monkeypatch.setattr(queue, "DATASET_DIR", tmp_path)
     (tmp_path / "sample_1.json").write_text('{"human_label": "dog", "labeled_at": null}')
-    assert queue.sidecar_stats() == (1, 1, 0.0)
-    assert queue.labels_since(1.0) == 0 and queue.labels_since(-1.0) == 1
+    (tmp_path / "sample_2.json").write_text('{"auto_label": {"verdict": "dog", "labeled_at": null}}')
+    (tmp_path / "sample_3.json").write_text('{"auto_label": null}')      # nobody judged it
+    assert queue.sidecar_stats() == (3, 1, 0.0)
+    assert queue.labels_since(1.0) == 0 and queue.labels_since(-1.0) == 2
 
 
 def test_a_job_is_on_the_card_before_it_can_cost_money(tmp_path, monkeypatch):
-    from trainer_daemon import queue
-    monkeypatch.setattr(queue, "JOBS_DIR", tmp_path)
-    synced = []
-    monkeypatch.setattr(queue.os, "sync", lambda: synced.append(
-        sorted(path.name for path in tmp_path.iterdir())))
-    queue.write_result("job_1", "running", "")
-    assert synced == [["job_1.result.tmp"], ["job_1.result.json"]]
+    _seed(tmp_path, monkeypatch, None)
+    daemon, queue = _one_job(tmp_path, monkeypatch)
+    steps = []
+    monkeypatch.setattr(queue.os, "sync", lambda: steps.append(queue.jobs()[0]["status"]))
+    monkeypatch.setitem(daemon.RUNNERS, "train", lambda job: steps.append("costs money") or "ok")
+    assert daemon.main() == 0
+    assert steps == ["running", "costs money", "done"]
+
+
+def test_a_failing_card_starts_nothing_that_costs_money(tmp_path, monkeypatch):
+    _seed(tmp_path, monkeypatch, None)
+    daemon, queue = _one_job(tmp_path, monkeypatch)
+
+    def fail(file):
+        raise OSError("input/output error")
+    monkeypatch.setattr(queue.os, "fsync", fail)
+    ran = []
+    monkeypatch.setitem(daemon.RUNNERS, "train", lambda job: ran.append(job) or "ok")
+    with pytest.raises(OSError):
+        daemon.main()
+    assert not ran
 
 
 def test_an_empty_result_file_neither_stops_the_trainer_nor_runs_the_job_twice(tmp_path, monkeypatch):

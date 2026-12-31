@@ -103,8 +103,10 @@ def write_result(job_id: str, status: str, detail: str,
     # job itself: after a power cut a job without its "running" would start,
     # and be paid for, a second time.
     unfinished = JOBS_DIR / f"{job_id}.result.tmp"
-    unfinished.write_text(json.dumps(payload))
-    os.sync()
+    with open(unfinished, "w") as file:
+        file.write(json.dumps(payload))
+        file.flush()
+        os.fsync(file.fileno())  # raises on a failing card, os.sync doesn't
     os.replace(unfinished, JOBS_DIR / f"{job_id}.result.json")
     os.sync()
 
@@ -137,7 +139,8 @@ def labels_since(when: float) -> int:
         except (OSError, ValueError):
             continue
         human = meta.get("human_label") and (meta.get("labeled_at") or 0.0) > when
-        auto = ((meta.get("auto_label") or {}).get("labeled_at") or 0.0) > when
+        auto = meta.get("auto_label")
+        auto = auto and (auto.get("labeled_at") or 0.0) > when
         count += bool(human or auto)
     return count
 
