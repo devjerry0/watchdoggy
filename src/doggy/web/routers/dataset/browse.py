@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 
 from doggy.core.config import Settings
 from doggy.core.priority import WEB_WORKER_NICE, lower_thread_priority
+from doggy.reaction.dataset_prune import sidecar_writes
 from doggy.web.routers.dataset.sidecars import (
     FRAME_FILTERS,
     matches,
@@ -145,8 +146,9 @@ def build_router(settings: Settings, index: SidecarIndex) -> APIRouter:
             return JSONResponse({"remaining": 0, "labeled": labeled,
                                  "sample": None})
         # Read directly: the index keeps no boxes for an unjudged frame.
-        stem, side = sidecar_or_404(settings.dataset_dir, pending[0][2])
-        meta = json.loads(side.read_text())
+        with sidecar_writes:  # a write in progress leaves half a file
+            stem, side = sidecar_or_404(settings.dataset_dir, pending[0][2])
+            meta = json.loads(side.read_text())
         return JSONResponse(
             {"remaining": len(pending), "labeled": labeled,
              "sample": {"name": stem, "image": f"/dataset/{stem}.jpg",

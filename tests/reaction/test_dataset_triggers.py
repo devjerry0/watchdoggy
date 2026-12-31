@@ -183,8 +183,8 @@ def test_prune_runs_once_per_interval_not_per_save(tmp_path, monkeypatch):
 def test_the_detect_loop_never_waits_for_the_clean_up(tmp_path, monkeypatch):
     import threading
     from doggy.reaction import dataset as ds
-    finish = threading.Event()
-    monkeypatch.setattr(ds, "prune", lambda *a: finish.wait(10))
+    finish, started = threading.Event(), []
+    monkeypatch.setattr(ds, "prune", lambda *a: started.append(1) or finish.wait(10))
     c = _capture(tmp_path)
     d = Detection("dog", 0.5, (0, 0, 4, 4))
     c.on_frame(_img(1), _analysis(targets=[d]), 10.0, _cfg())
@@ -192,6 +192,16 @@ def test_the_detect_loop_never_waits_for_the_clean_up(tmp_path, monkeypatch):
     assert len(_samples(tmp_path)) == 2 and c._pruner.is_alive()
     finish.set()
     c._pruner.join()
+    assert len(started) == 1
+
+
+def test_no_room_for_a_thread_does_not_stop_detection(tmp_path, monkeypatch):
+    c = _capture(tmp_path)
+
+    def full(before):
+        raise RuntimeError("can't start new thread")
+    monkeypatch.setattr(c, "_start_prune", full)
+    c.on_frame(_img(), _analysis(targets=[Detection("dog", 0.5, (0, 0, 4, 4))]), 10.0, _cfg())
 
 
 def test_a_failed_write_still_starts_the_clean_up(tmp_path, monkeypatch):

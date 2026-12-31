@@ -158,8 +158,9 @@ class DatasetCapture:
                 sidecar["detections"] = detections
             write_image(stem)
             (self._dir / f"{stem}.json").write_text(json.dumps(sidecar))
-        except OSError:
-            # A full/failing SD card must never crash the detect loop.
+        except (OSError, RuntimeError):
+            # A full/failing SD card, or no room for another thread, must
+            # never crash the detect loop.
             log.exception("dataset: failed to save %s", what)
 
     def _start_prune(self, before: str) -> None:

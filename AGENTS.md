@@ -475,7 +475,8 @@ learnings here (e.g. via /ce-compound). Keep entries terse; cite code paths.
   the one being saved go: a newer one may still wait for its sidecar. (d) The
   clean-up starts before the write, because a full card fails the write.
   (e) Index rows of frames no person judged hold only `_ROW_KEYS`; read the
-  file for boxes.
+  file for boxes. (f) A loop that takes `sidecar_writes` again and again sleeps
+  `LET_OTHERS_IN` in between: without it a label save waited for the whole loop.
 - **2026-12-31 — Polars and SQLite were measured for the photo index and left
   out.** On a Mac at 136k photos Polars counts in 2 ms (Python about 200 ms)
   and its table takes 12 MB, but it adds 150 MB to the install and changes
