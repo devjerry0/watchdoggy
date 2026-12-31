@@ -146,16 +146,17 @@ def test_prune_never_deletes_labeled_frames(tmp_path):
     meta = _json.loads(labeled.read_text())
     meta["human_label"] = "dog"
     labeled.write_text(_json.dumps(meta))
-    # Shrink the cap to nothing: every subsequent save prunes hard, and the
+    # Shrink the limit to nothing: every subsequent save prunes hard, and the
     # old blind oldest-first prune would have eaten the labeled frame first.
-    c._cap = 1
+    c._card_percent = 0
     c._pruner.join()
     c.on_frame(_img(2), _analysis(targets=[d]), 25.0, _cfg())
     c._pruner.join()
     c.on_frame(_img(3), _analysis(targets=[d]), 40.0, _cfg())
     c._pruner.join()
     survivors = {s.stem for s in _samples(tmp_path)}
-    assert labeled.stem in survivors  # the labeled frame outlives the cap
+    assert labeled.stem in survivors  # the labeled frame outlives the limit
+    assert len(survivors) == 2        # and the unlabeled second one went
 
 
 def test_prune_runs_once_per_interval_not_per_save(tmp_path, monkeypatch):
