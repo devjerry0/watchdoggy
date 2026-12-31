@@ -66,7 +66,7 @@ def main() -> None:
         event_store, event_store.dir, ClipBuffer(settings.clip_window_seconds), runtime)
     soothing = SoothingPlayer(runtime, settings.soothing_dir, status)
     outcome = OutcomeWatcher(event_store, gate, alerter, runtime)
-    dataset = DatasetCapture(settings.dataset_dir, settings.dataset_cap_bytes, runtime,
+    dataset = DatasetCapture(settings.dataset_dir, settings.dataset_card_percent, runtime,
                              SidecarIndex(settings.dataset_dir))
     # Reactions fan out on a catch; each is wrapped so one failure can't stop the
     # others or kill the detect loop. ClipService registers its pending clip here;

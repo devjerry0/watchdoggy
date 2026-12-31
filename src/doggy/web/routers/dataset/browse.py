@@ -83,9 +83,9 @@ def build_router(settings: Settings, index: SidecarIndex) -> APIRouter:
         for _, meta in sidecars:
             for r in meta.get("reasons", []):
                 by_reason[r] = by_reason.get(r, 0) + 1
-        used, cap = index.sample_bytes(), settings.dataset_cap_bytes
+        used, cap = index.sample_bytes(), 0
         if used:  # there may be no folder yet
-            cap, _ = storage_limit(settings.dataset_dir, cap, used)
+            cap, _ = storage_limit(settings.dataset_dir, settings.dataset_card_percent, used)
         fresh = {"gen": gen,
                  "stats": {"samples": len(sidecars),
                            "bytes": used,

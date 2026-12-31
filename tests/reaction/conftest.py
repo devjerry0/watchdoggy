@@ -18,8 +18,8 @@ from doggy.reaction.soothing import SoothingPlayer
 @pytest.fixture(autouse=True)
 def card(monkeypatch):
     """A card with plenty of room, whatever this computer has left; a test
-    sets .free to change that."""
-    card = SimpleNamespace(free=10 * KEEP_FREE_BYTES)
+    sets .free or .total to change that."""
+    card = SimpleNamespace(total=20 * KEEP_FREE_BYTES, free=10 * KEEP_FREE_BYTES)
     monkeypatch.setattr(shutil, "disk_usage", lambda path: card)
     return card
 

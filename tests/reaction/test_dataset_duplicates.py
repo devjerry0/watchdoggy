@@ -221,6 +221,6 @@ def test_the_limit_holds_when_the_duplicates_fail(tmp_path, monkeypatch):
         raise OSError("the card is full")
     monkeypatch.setattr(ds, "remove_duplicates", fail)
     monkeypatch.setattr(ds, "prune", lambda *a: ran.append("limit"))
-    capture = ds.DatasetCapture(tmp_path, 1, RuntimeSettings(TunableSettings()), SidecarIndex(tmp_path))
+    capture = ds.DatasetCapture(tmp_path, 0, RuntimeSettings(TunableSettings()), SidecarIndex(tmp_path))
     capture._prune(END)
     assert ran == ["duplicates", "limit"]

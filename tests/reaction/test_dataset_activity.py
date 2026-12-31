@@ -30,7 +30,7 @@ def _cfg(**kw):
     return TunableSettings(dataset_enabled=True, **kw)
 
 
-def _capture(tmp_path, cap=10**9, enabled=True, wall=None):
+def _capture(tmp_path, card_percent=50, enabled=True, wall=None):
     rt = RuntimeSettings(TunableSettings(dataset_enabled=enabled))
     wall_state = {"t": 1_700_000_000.0}
 
@@ -38,7 +38,7 @@ def _capture(tmp_path, cap=10**9, enabled=True, wall=None):
         wall_state["t"] += 1.0  # unique stems per save
         return wall_state["t"]
 
-    return DatasetCapture(tmp_path, cap, rt, SidecarIndex(tmp_path),
+    return DatasetCapture(tmp_path, card_percent, rt, SidecarIndex(tmp_path),
                           wall_clock=wall or wall_clock)
 
 
@@ -80,7 +80,7 @@ def test_stats_counts_and_reasons(tmp_path):
     st = c.stats()
     assert st["samples"] == 1
     assert st["by_reason"].get("suppressed") == 1
-    assert st["bytes"] > 0 and st["cap_bytes"] == 10**9
+    assert st["bytes"] > 0
 
 
 def test_lowconf_detection_triggers_borderline_capture(tmp_path):

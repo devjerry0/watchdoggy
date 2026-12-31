@@ -134,8 +134,8 @@ is a closed loop that lives on the appliance:
    saved for the sound itself stay. A later photo of the same visit can go when
    it repeats an older one. The first clean-up of a large collection takes an
    hour or more and continues after a restart. Then the storage limit applies:
-   it keeps the photos under 15 GB and at least 3 GB of the card free, which
-   fits a 32 GB card. Above the limit the oldest unlabeled photos go first. The
+   photos may use half of the card (about 15 GB on a 32 GB card), and at least
+   3 GB of it stay free. Above the limit the oldest unlabeled photos go first. The
    limit never deletes a labeled photo; the log warns when labeled photos alone
    are over it.
 2. **Machine labeling, weekly.** A cloud pass runs once a week (at 2am by
