@@ -3,6 +3,7 @@ from __future__ import annotations
 import threading
 import time
 from dataclasses import asdict
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -13,6 +14,7 @@ from starlette.background import BackgroundTask
 from doggy.core.runtime import RuntimeSettings
 from doggy.core.status import FrameBuffer, StatusStore
 from doggy.events.store import EventStore
+from doggy.web.jobqueue import update_progress
 from doggy.web.routers.events import _event_dict
 
 # Poll interval for the MJPEG stream. A frame is encoded only when the detect
@@ -121,7 +123,8 @@ def mjpeg_part(jpeg: bytes) -> bytes:
 
 
 def build_router(runtime: RuntimeSettings, annotated_buffer: FrameBuffer,
-                 status: StatusStore, event_store: EventStore) -> APIRouter:
+                 status: StatusStore, event_store: EventStore,
+                 jobs_dir: Path) -> APIRouter:
     router = APIRouter()
     boot = time.time()
 
@@ -139,6 +142,7 @@ def build_router(runtime: RuntimeSettings, annotated_buffer: FrameBuffer,
             # Changes with every restart, so an open page can load the new
             # version after a self-update.
             "boot": boot,
+            "updating": update_progress(jobs_dir),
             "settings": runtime.get().model_dump(mode="json"),
             "events": [_event_dict(r) for r in event_store.list(limit=10)],
         }
@@ -160,6 +164,12 @@ def build_router(runtime: RuntimeSettings, annotated_buffer: FrameBuffer,
                     if jpeg is not None and version != sent:
                         sent = version
                         yield mjpeg_part(jpeg)
+                    else:
+                        # Only between two yields can the server drop a viewer
+                        # who left. Without this one, pages that reload while
+                        # no picture comes keep their slots, and push out
+                        # viewers who are still there.
+                        yield b""
                     time.sleep(_MJPEG_FRAME_INTERVAL_SECONDS)
                 # A newer tab took the slot: leave this one a frame that says
                 # so, then end the stream (the img keeps showing it).

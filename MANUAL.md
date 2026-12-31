@@ -339,7 +339,10 @@ appliance itself current:
   doesn't come back healthy it rolls itself back. Releases that change
   dependencies are refused with a note on the dashboard, because the offline
   appliance cannot install packages; those need one deploy from a
-  workstation.
+  workstation. While the device restarts, an open page says "Updating now"
+  and counts down with the time the last install took. A page opened while
+  the device is away shows the browser's own error, so reload it a minute
+  later.
 - **Keeps its own clock.** The Pi has no battery clock and the firewall
   blocks public NTP, so each trainer pass syncs time from an HTTPS Date
   header (the htpdate trick) through a bounds-checked root helper. On its

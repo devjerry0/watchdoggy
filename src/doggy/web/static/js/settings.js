@@ -3,6 +3,7 @@ import {$, $$, api, ask, CHEV, cropped, esc, plural, put, size, time, toast, wid
 import {aNoun, area, corners, live, noun, notifying, onStatus, patch, pollSpeaker, showPicture} from "./live.js";
 import {deleteAllVisits, lab, onVisits, soundName, visits} from "./home.js";
 import {bindRows, drawRows} from "./rows.js";
+import {LOOK} from "./state.js";
 
 const S = () => live.s.settings, AN = () => aNoun().replace("a", "A");
 const x = {};   // answers this page alone needs: volume, wifi, sounds, tracks, photos, training
@@ -183,7 +184,7 @@ const GROUPS = [
       x.photos?.samples ? {is: "act", k: "clearPhotos", l: "Delete all training photos"} : null], f: photosText()},
     {rows: [{is: "link", href: "/api/export", download: 1, l: "Download all visits"}, {is: "act", k: "clearVisits", l: "Delete all visits"}]}]},
   {id: "device", t: () => "Device and WiFi", load: () => Promise.all([load("wifi", "/api/wifi"), load("training", "/api/training/status")]),
-   v: () => live.key === "dead" ? `Last seen ${time(live.lastSeen)}` : live.key === "camera" ? "No picture" : live.s.undervolt_now ? "Low power" : live.s.temp_c >= 80 ? "Hot" : "Working", b: () => {
+   v: () => live.key === "updating" ? "Updating" : live.key === "dead" ? `Last seen ${time(live.lastSeen)}` : live.key === "camera" ? "No picture" : live.s.undervolt_now ? "Low power" : live.s.temp_c >= 80 ? "Hot" : "Working", b: () => {
     const s = live.s, l = x.wifi?.link, sw = x.training?.software, cooling = s.detect_interval_effective > S().detect_interval_seconds;
     return [
       {h: live.key === "dead" ? `At ${time(live.lastSeen)}, when it last answered` : "", rows: [
@@ -273,7 +274,7 @@ function refresh(force) {
   if (view.hidden || !live.s) return;
   drawBar();
   const g = group();
-  body.disabled = live.key === "dead";
+  body.disabled = !!LOOK[live.key].gone;
   if (!g) return;
   if (g.id === "area") return drawArea();
   const now = html();

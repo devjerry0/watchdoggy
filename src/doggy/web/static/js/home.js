@@ -106,6 +106,7 @@ export function headline(s, key) {
   switch (key) {
     case "loading": return s ? "Checking" : "";
     case "dead": return "Not responding";
+    case "updating": return "Updating now";
     case "camera": return "Not watching";
     case "starting": return "Starting up";
     case "snoozed": return `Snoozed until ${clock("snooze", s.snoozed_until_seconds)}`;
@@ -134,12 +135,20 @@ function didWhat(s, key) {
   if (s.limit_seconds > 0) return step(1, `It stays quiet until ${clock("limit", s.limit_seconds)}, your hourly limit`);
   return step(1, s.state === "COOLDOWN" ? "Waiting before it plays again" : `Making sure it is ${aNoun()}`);
 }
+function updateWords({to, expect_s}) {
+  const gone = (Date.now() - live.updateAt) / 1000, left = expect_s - gone;
+  return plain(`It installs ${esc(to)} and comes back by itself. Until then nothing guards the counter. Leave it plugged in.`, "",
+    `<div class="eta"><progress aria-label="Update" max="100" value="${Math.min(97, Math.round(gone / expect_s * 100))}"></progress><p>${
+      left > 90 ? `About ${Math.round(left / 60)} minutes left` : left > 45 ? "About a minute left" : left > 0 ? "Less than a minute left"
+      : left > -60 ? "Almost done" : "This takes longer than expected. If the new version doesn’t start, the old one comes back"}</p></div>`);
+}
 function words(s, key) {
   const last = live.lastSeen ? time(live.lastSeen) : "";
   switch (key) {
     case "loading": return "";
     case "dead": return plain(`${last ? `No answer since ${last}. ` : ""}Nothing may be guarding the counter.`, loud("retry", "Try again"),
-      '<ol class="steps"><li>Check that you are on the home WiFi.</li><li>Wait two minutes. It repairs its own connection.</li><li>Unplug it, count to ten and plug it back in.</li></ol>');
+      '<ol class="steps"><li>Check that you are on the home WiFi.</li><li>Wait five minutes. It may be installing an update or repairing its connection.</li><li>Only if it still doesn’t answer: unplug it, count to ten and plug it back in.</li></ol>');
+    case "updating": return updateWords(s.updating);
     case "camera": return plain((s.picture_seen ? `The last picture it checked came in at ${clock("picture", -s.picture_age_s)}.` : "No picture has come in since it started.")
       + " Unplug the camera and plug it back in. If that doesn’t help, unplug the device too.", loud("retry", "Check again"));
     case "starting": return plain("It takes about a minute. No sound plays until it is ready.");
