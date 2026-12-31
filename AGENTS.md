@@ -476,6 +476,12 @@ learnings here (e.g. via /ce-compound). Keep entries terse; cite code paths.
   clean-up starts before the write, because a full card fails the write.
   (e) Index rows of frames no person judged hold only `_ROW_KEYS`; read the
   file for boxes.
+- **2026-12-31 — Photo storage is sized for a 32 GB card (user-decided).**
+  The cap defaults to 15 GiB and the clean-up also keeps 3 GiB free on the
+  card (`KEEP_FREE_BYTES`). The lower limit wins and the log names it.
+  `DOGGY_DATASET_CAP_BYTES` in .env still wins over the default. While labels
+  alone are over the limit, each daily clean-up deletes every unlabeled photo
+  and logs a warning.
 - **2026-12-31 — Polars and SQLite were measured for the photo index and left
   out.** On a Mac at 136k photos Polars counts in 2 ms (Python about 200 ms)
   and its table takes 12 MB, but it adds 150 MB to the install and changes

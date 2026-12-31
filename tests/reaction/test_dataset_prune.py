@@ -1,12 +1,14 @@
 """The photo clean-up: which photos go, which stay, and who waits for whom."""
 import json
 import logging
+import shutil
 import threading
+from types import SimpleNamespace
 
 import pytest
 
 from doggy.reaction import dataset_prune
-from doggy.reaction.dataset_prune import prune
+from doggy.reaction.dataset_prune import KEEP_FREE_BYTES, prune
 from doggy.web.routers.dataset.sidecars import apply_autolabel, editing
 from doggy.web.sidecar_index import SidecarIndex
 
@@ -22,6 +24,14 @@ def _add(d, n, **meta):
 def _left(d):
     assert {p.stem for p in d.glob("*.jpg")} >= {p.stem for p in d.glob("*.json")}
     return [int(p.stem.removeprefix("sample_")) for p in sorted(d.glob("*.jpg"))]
+
+
+@pytest.fixture(autouse=True)
+def card(monkeypatch):
+    """A card with plenty of room; a test sets .free to change that."""
+    card = SimpleNamespace(free=10 * KEEP_FREE_BYTES)
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: card)
+    return card
 
 
 def test_oldest_unlabeled_go_first_until_under_the_cap(tmp_path):
@@ -96,12 +106,29 @@ def test_a_photo_newer_than_the_clean_up_stays(tmp_path):
     assert _left(tmp_path) == [101, 102]
 
 
+def test_a_full_card_lowers_the_limit(tmp_path, card, caplog):
+    for n in range(100, 104):
+        _add(tmp_path, n, **({"human_label": "dog"} if n > 101 else {}))
+    index = SidecarIndex(tmp_path)
+    card.free = KEEP_FREE_BYTES
+    prune(tmp_path, 10**9, index, END)
+    assert len(_left(tmp_path)) == 4                 # exactly enough room
+    card.free = KEEP_FREE_BYTES - JPG
+    prune(tmp_path, 10**9, index, END)
+    assert _left(tmp_path) == [101, 102, 103]        # one photo makes up for it
+    assert not caplog.records
+    card.free = 0
+    prune(tmp_path, 10**9, index, END)
+    assert _left(tmp_path) == [102, 103]             # labels stay, card or no card
+    assert "2 labeled frames" in caplog.text and "left free" in caplog.text
+
+
 def test_labels_over_the_cap_stay_and_the_log_names_the_cap(tmp_path, caplog):
     _add(tmp_path, 100, human_label="dog")
     with caplog.at_level(logging.WARNING):
         prune(tmp_path, 1, SidecarIndex(tmp_path), END)
     assert _left(tmp_path) == [100]
-    assert "DOGGY_DATASET_CAP_BYTES" in caplog.text
+    assert "DOGGY_DATASET_CAP_BYTES" in caplog.text and "left free" not in caplog.text
 
 
 def test_a_power_cut_during_a_deletion_leaves_no_label_without_its_photo(tmp_path, monkeypatch):

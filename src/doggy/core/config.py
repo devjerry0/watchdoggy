@@ -35,9 +35,10 @@ class Settings(TunableSettings, BaseSettings):
     soothing_dir: Path = Path("soothing")
     soothing_limit_bytes: int = 1_073_741_824
     # Training-data capture storage (raw frames + JSON sidecars), oldest pruned
-    # past the cap (2 GiB).
+    # past the cap (15 GiB, about what a 32 GB card holds) or when the card has
+    # less than 3 GiB free (dataset_prune.KEEP_FREE_BYTES).
     dataset_dir: Path = Path("dataset")
-    dataset_cap_bytes: int = 2_147_483_648
+    dataset_cap_bytes: int = 16_106_127_360
     # Training job queue: the web UI writes job requests here; the trainer
     # daemon (separate user, the one with cloud egress) consumes them.
     jobs_dir: Path = Path("jobs")

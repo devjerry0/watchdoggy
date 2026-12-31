@@ -125,9 +125,12 @@ is a closed loop that lives on the appliance:
    of dogless scenes, so neither darkness nor a long cooking session can
    flood the queue. Frames containing a dog are never thinned: on a fixed
    camera the unchanging background dominates the hash, so distinct dog
-   moments look alike to it. Storage is
-   capped, and when the cap is reached the oldest unlabeled frames go first;
-   labeled frames are never deleted, the appliance warns instead.
+   moments look alike to it.
+
+   Once a day a clean-up runs in the background. Photos use up to 15 GB, and
+   3 GB of the card always stay free, which fits a 32 GB card. Above the
+   limit the oldest unlabeled photos go first. The limit never deletes a
+   labeled photo; the log warns when labeled photos alone are over it.
 2. **Machine labeling, weekly.** A cloud pass runs once a week (at 2am by
    default): a large model (yolo26x) draws `·x` boxes for every new frame,
    and a **two-model
