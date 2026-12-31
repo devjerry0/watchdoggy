@@ -48,6 +48,8 @@ it and a button to talk through the speaker.
 - **Visits and alerts**: notifications, clips, how long visits are kept, and
   downloading or deleting them.
 - **Device and WiFi**: temperature, power, the connection and software updates.
+  **Show on the live picture** puts the temperature and the pictures per second
+  (FPS) on the picture, on this phone or computer only.
 
 Home says when the Bluetooth speaker is disconnected, because alarms then play
 where nobody hears them. Turn the speaker on and the Pi reconnects by itself.

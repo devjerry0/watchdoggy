@@ -1,6 +1,6 @@
 // The connection to the device: status, settings, speaker, the live picture,
 // notifications, snooze and hold to talk.
-import {$, api, list, plural, say, time, toast, why} from "./core.js";
+import {$, $$, api, list, plural, put, say, time, toast, why} from "./core.js";
 import {LOOK, SILENT_MS, stateOf} from "./state.js";
 import {jpegs} from "./stream.js";
 
@@ -200,6 +200,17 @@ function count() {
     s.fires_this_hour ? `${plural(s.fires_this_hour, "sound")} this hour.` : ""].filter(Boolean).join(" ") || "Nobody in the picture.";
 }
 onStatus(() => { if (full.open) count(); });
+
+/** Temperature and speed on the picture, for whoever turned them on in
+ *  Settings. A picture that is not live has no numbers. */
+export function numbers() {
+  const s = live.s, on = localStorage.doggy_numbers === "1" && s && !live.moved && !LOOK[live.key].stopped, fps = on && (s.fps_avg || s.fps);
+  $$(".nums").forEach(e => {
+    e.hidden = !on;
+    put(e, on ? [s.undervolt_now ? "Low power" : "", s.temp_c == null ? "" : `${Math.round(s.temp_c)}°C`, `${fps || 0} FPS`].filter(Boolean).map(t => `<span>${t}</span>`).join("") : "");
+  });
+}
+onStatus(numbers);
 
 // ---- hold to talk: open only while the button is held ----
 const talk = $("#talk");
