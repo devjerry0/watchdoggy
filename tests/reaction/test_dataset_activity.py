@@ -9,6 +9,7 @@ from doggy.reaction.dataset import DatasetCapture
 from doggy.reaction.hub import DogCaught
 from doggy.vision.analysis import FrameAnalysis
 from doggy.vision.detection import Detection
+from doggy.web.sidecar_index import SidecarIndex
 
 
 def _img(seed=0):
@@ -37,7 +38,8 @@ def _capture(tmp_path, cap=10**9, enabled=True, wall=None):
         wall_state["t"] += 1.0  # unique stems per save
         return wall_state["t"]
 
-    return DatasetCapture(tmp_path, cap, rt, wall_clock=wall or wall_clock)
+    return DatasetCapture(tmp_path, cap, rt, SidecarIndex(tmp_path),
+                          wall_clock=wall or wall_clock)
 
 
 def _samples(tmp_path):

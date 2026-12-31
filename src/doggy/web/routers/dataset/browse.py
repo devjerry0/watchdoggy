@@ -3,6 +3,7 @@ All listings come from the shared SidecarIndex -- per-request re-parsing
 of thousands of sidecars is what made these pages crawl on the Pi."""
 from __future__ import annotations
 
+import heapq
 import json
 
 from fastapi import APIRouter, HTTPException
@@ -26,12 +27,18 @@ FRAME_PAGE_LIMIT = 400
 LABELED_PAGE_LIMIT = 200
 
 
+# The only chips a frame no person has judged can be on. Nearly every frame is
+# one, so the counts skip the other chips for them.
+_UNJUDGED_CHIPS = ("unlabeled", "auto", "disputed", "no_prelabels")
+
+
 def _chip_counts(sidecars: list[tuple[str, dict]]) -> dict:
     counts = dict.fromkeys(FRAME_FILTERS, 0)
     for stem, meta in sidecars:
         verdict = meta.get("human_label")
-        for chip in FRAME_FILTERS:
+        for chip in FRAME_FILTERS if verdict else _UNJUDGED_CHIPS:
             counts[chip] += matches(chip, verdict, meta, stem)
+    counts["all"] = len(sidecars)
     return counts
 
 
@@ -96,16 +103,14 @@ def build_router(settings: Settings, index: SidecarIndex) -> APIRouter:
             raise HTTPException(status_code=422,
                                 detail=f"filter must be one of {sorted(FRAME_FILTERS)}")
         sidecars, gen = index.versioned()
-        keyed = []
-        for stem, meta in sidecars:
-            verdict = meta.get("human_label")
-            if not matches(filter, verdict, meta, stem):
-                continue
-            keyed.append((_sort_key(filter, meta),
-                          _frame_row(stem, verdict, meta)))
-        keyed.sort(key=lambda pair: pair[0])
+        first = heapq.nsmallest(
+            FRAME_PAGE_LIMIT,
+            ((stem, meta) for stem, meta in sidecars
+             if matches(filter, meta.get("human_label"), meta, stem)),
+            key=lambda row: _sort_key(filter, row[1]))
         return JSONResponse(
-            {"frames": [row for _, row in keyed[:FRAME_PAGE_LIMIT]],
+            {"frames": [_frame_row(stem, meta.get("human_label"), meta)
+                        for stem, meta in first],
              "counts": _refreshed(sidecars, gen)["counts"]})
 
     @router.get("/api/dataset/sample/{name}")
@@ -139,7 +144,9 @@ def build_router(settings: Settings, index: SidecarIndex) -> APIRouter:
         if not pending:
             return JSONResponse({"remaining": 0, "labeled": labeled,
                                  "sample": None})
-        _, _, stem, meta = pending[0]
+        # Read directly: the index keeps no boxes for an unjudged frame.
+        stem, side = sidecar_or_404(settings.dataset_dir, pending[0][2])
+        meta = json.loads(side.read_text())
         return JSONResponse(
             {"remaining": len(pending), "labeled": labeled,
              "sample": {"name": stem, "image": f"/dataset/{stem}.jpg",

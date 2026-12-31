@@ -9,6 +9,7 @@ from doggy.reaction.dataset import DatasetCapture
 from doggy.reaction.hub import DogCaught
 from doggy.vision.analysis import FrameAnalysis
 from doggy.vision.detection import Detection
+from doggy.web.sidecar_index import SidecarIndex
 
 
 def _img(seed=0):
@@ -38,8 +39,8 @@ def _capture(tmp_path, cap=10**9, enabled=True, wall=None):
         return wall_state["t"]
 
     # prune_interval=0: these tests assert per-save pruning semantics.
-    return DatasetCapture(tmp_path, cap, rt, wall_clock=wall or wall_clock,
-                          prune_interval=0.0)
+    return DatasetCapture(tmp_path, cap, rt, SidecarIndex(tmp_path),
+                          wall_clock=wall or wall_clock, prune_interval=0.0)
 
 
 def _samples(tmp_path):
@@ -123,7 +124,9 @@ def test_prune_deletes_oldest_past_cap(tmp_path):
     c = _capture(tmp_path, cap=1)  # everything over 1 byte -> keep pruning
     d = Detection("dog", 0.5, (0, 0, 4, 4))
     c.on_frame(_img(), _analysis(targets=[d]), 10.0, _cfg())
-    c.on_frame(_img(), _analysis(targets=[d]), 25.0, _cfg())
+    c._pruner.join()
+    c.on_frame(_img(1), _analysis(targets=[d]), 25.0, _cfg())
+    c._pruner.join()
     # With a 1-byte cap every save prunes all OLDER samples; only sidecars
     # without their jpg would be a bug, so assert pairs stay consistent.
     jpgs = sorted(tmp_path.glob("sample_*.jpg"))
@@ -145,28 +148,61 @@ def test_prune_never_deletes_labeled_frames(tmp_path):
     # Shrink the cap to nothing: every subsequent save prunes hard, and the
     # old blind oldest-first prune would have eaten the labeled frame first.
     c._cap = 1
+    c._pruner.join()
     c.on_frame(_img(2), _analysis(targets=[d]), 25.0, _cfg())
+    c._pruner.join()
     c.on_frame(_img(3), _analysis(targets=[d]), 40.0, _cfg())
+    c._pruner.join()
     survivors = {s.stem for s in _samples(tmp_path)}
     assert labeled.stem in survivors  # the labeled frame outlives the cap
 
 
 def test_prune_runs_once_per_interval_not_per_save(tmp_path, monkeypatch):
-    # Pruning stats every sample_* file (~95k on the Pi): per save it was a
-    # 2-4s CPU burst felt as an FPS dip every few minutes.
+    # A pass over every photo per save was felt as an FPS dip every few minutes.
     from doggy.reaction import dataset as ds
     calls = []
-    monkeypatch.setattr(ds, "prune", lambda d, cap: calls.append(cap))
+    monkeypatch.setattr(ds, "prune", lambda d, cap, index, before: calls.append(cap))
     mono = {"t": 100.0}
     rt = RuntimeSettings(TunableSettings(dataset_enabled=True))
-    c = DatasetCapture(tmp_path, 10**9, rt, clock=lambda: mono["t"],
+    c = DatasetCapture(tmp_path, 10**9, rt, SidecarIndex(tmp_path), clock=lambda: mono["t"],
                        wall_clock=lambda: 1_700_000_000.0 + mono["t"],
                        prune_interval=600.0)
     d = Detection("dog", 0.5, (0, 0, 4, 4))
     c.on_frame(_img(1), _analysis(targets=[d]), 10.0, _cfg())
+    c._pruner.join()
     mono["t"] += 30.0
     c.on_frame(_img(2), _analysis(targets=[d]), 25.0, _cfg())
+    c._pruner.join()
     assert len(calls) == 1                      # second save inside the interval
     mono["t"] += 600.0
     c.on_frame(_img(3), _analysis(targets=[d]), 40.0, _cfg())
+    c._pruner.join()
     assert len(calls) == 2                      # interval elapsed -> prunes again
+
+
+def test_the_detect_loop_never_waits_for_the_clean_up(tmp_path, monkeypatch):
+    import threading
+    from doggy.reaction import dataset as ds
+    finish = threading.Event()
+    monkeypatch.setattr(ds, "prune", lambda *a: finish.wait(10))
+    c = _capture(tmp_path)
+    d = Detection("dog", 0.5, (0, 0, 4, 4))
+    c.on_frame(_img(1), _analysis(targets=[d]), 10.0, _cfg())
+    c.on_frame(_img(2), _analysis(targets=[d]), 25.0, _cfg())   # due again, still running
+    assert len(_samples(tmp_path)) == 2 and c._pruner.is_alive()
+    finish.set()
+    c._pruner.join()
+
+
+def test_a_failed_write_still_starts_the_clean_up(tmp_path, monkeypatch):
+    from doggy.reaction import dataset as ds
+    calls = []
+    monkeypatch.setattr(ds, "prune", lambda *a: calls.append(a))
+
+    def full(*a):
+        raise OSError("No space left on device")
+    monkeypatch.setattr(ds.cv2, "imwrite", full)
+    c = _capture(tmp_path)
+    c.on_frame(_img(), _analysis(targets=[Detection("dog", 0.5, (0, 0, 4, 4))]), 10.0, _cfg())
+    c._pruner.join()
+    assert len(calls) == 1

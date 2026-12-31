@@ -229,3 +229,162 @@ def test_torn_new_sidecar_is_retried_on_next_directory_change(tmp_path):
     _write(tmp_path, "sample_2", {"reasons": ["fire"]})            # write completes
     _write(tmp_path, "sample_9", {"reasons": ["periodic"]})        # any later dir change
     assert [s for s, _ in index.snapshot()] == ["sample_1", "sample_2", "sample_9"]
+
+
+def test_bulk_changes_replace_the_list_once(tmp_path):
+    # One list copy per photo took minutes at 136k photos (Dec 2026).
+    published = []
+
+    class Counting(SidecarIndex):
+        def __setattr__(self, name, value):
+            if name == "_snapshot":
+                published.append(len(value))
+            super().__setattr__(name, value)
+
+    for i in range(300):
+        _write(tmp_path, f"sample_{1000 + i}", {"reasons": ["fire"]})
+    index = Counting(tmp_path)
+    index.snapshot()
+    before = index.generation
+    published.clear()
+    for i in range(200):
+        (tmp_path / f"sample_{1000 + i}.json").unlink()
+        _write(tmp_path, f"sample_{2000 + i}", {"reasons": ["periodic"]})
+    for i in range(200, 300):
+        _write(tmp_path, f"sample_{1000 + i}", {"reasons": ["fire"], "human_label": "dog"})
+        index.upsert(f"sample_{1000 + i}")
+    stems = [s for s, _ in index.snapshot()]
+    assert stems == sorted(stems) and len(stems) == 300
+    assert published == [300]
+    assert index.generation == before + 1
+
+
+def test_edits_during_a_full_scan_are_not_lost(tmp_path):
+    for i in range(3):
+        _write(tmp_path, f"sample_{i}", {"reasons": ["fire"]})
+    index = SidecarIndex(tmp_path)
+    index.snapshot()
+    scan = index._full_scan
+
+    def meanwhile():
+        result = scan()                       # has read the old files by now
+        _write(tmp_path, "sample_0", {"reasons": ["fire"], "human_label": "dog"})
+        index.upsert("sample_0")
+        (tmp_path / "sample_1.json").unlink()
+        _write(tmp_path, "sample_3", {"reasons": ["fire"]})
+        index.upsert("sample_3")
+        return result
+
+    index._full_scan = meanwhile
+    index.invalidate()
+    rows = dict(index.snapshot())
+    assert sorted(rows) == ["sample_0", "sample_2", "sample_3"]
+    assert rows["sample_0"]["human_label"] == "dog"
+
+
+def test_readers_do_not_wait_for_a_later_scan(tmp_path):
+    import threading
+    _write(tmp_path, "sample_1", {"reasons": ["fire"]})
+    index = SidecarIndex(tmp_path)
+    index.start()
+    assert len(index.snapshot()) == 1         # waited for the first one
+    scanning, finish, scan = threading.Event(), threading.Event(), index._full_scan
+
+    def slow():
+        scanning.set()
+        finish.wait(10)
+        return scan()
+
+    index._full_scan = slow
+    index.invalidate()
+    late = threading.Thread(target=index._run_full_scan)
+    late.start()
+    assert scanning.wait(10)
+    _write(tmp_path, "sample_2", {"reasons": ["fire"]})
+    assert len(index.snapshot()) == 2 and late.is_alive()
+    finish.set()
+    late.join()
+    index.stop()
+    assert len(index.snapshot()) == 2
+
+
+def test_rows_leave_out_the_boxes_of_unjudged_frames(tmp_path):
+    boxes = {"detections": {"targets": []}, "prelabels": {"model": "x", "boxes": []}}
+    _write(tmp_path, "sample_1", {"reasons": ["fire"], **boxes})
+    _write(tmp_path, "sample_2", {"reasons": ["fire"], "human_label": "dog", **boxes})
+    rows = dict(SidecarIndex(tmp_path).snapshot())
+    assert rows["sample_1"] == {"reasons": ["fire"], "prelabels": None}
+    assert rows["sample_2"]["detections"] == {"targets": []}
+
+
+def test_sidecars_that_vanish_during_a_full_scan_do_not_break_it(tmp_path):
+    for i in range(6):
+        _write(tmp_path, f"sample_{i}", {"reasons": ["fire"]})
+    index = SidecarIndex(tmp_path)
+    index.snapshot()
+    scan = index._full_scan
+    for i in range(4):
+        _write(tmp_path, f"sample_{i}", {"reasons": ["fire"], "human_label": "dog"})
+
+    def meanwhile():
+        result = scan()                       # has read the changed files by now
+        for i in range(3):
+            (tmp_path / f"sample_{i}.json").unlink()
+        return result
+
+    index._full_scan = meanwhile
+    index.invalidate()
+    assert [stem for stem, _ in index.snapshot()] == ["sample_3", "sample_4", "sample_5"]
+
+
+def test_a_sidecar_that_could_not_be_read_is_read_again(tmp_path, monkeypatch):
+    from doggy.web import sidecar_index
+    _write(tmp_path, "sample_1", {"reasons": ["fire"]})
+    index = SidecarIndex(tmp_path)
+    monkeypatch.setattr(sidecar_index, "_parse", lambda path: None)  # the card had a hiccup
+    assert index.snapshot() == []
+    monkeypatch.undo()
+    index.invalidate()                        # the daily scan; the file is as it was
+    assert [stem for stem, _ in index.snapshot()] == ["sample_1"]
+
+
+def test_a_failed_listing_does_not_empty_the_index(tmp_path, monkeypatch):
+    _write(tmp_path, "sample_1", {"reasons": ["fire"]})
+    index = SidecarIndex(tmp_path)
+    index.snapshot()
+    _write(tmp_path, "sample_2", {"reasons": ["fire"]})
+
+    def fail(path):
+        raise OSError("Too many open files")
+    monkeypatch.setattr(os, "listdir", fail)
+    try:
+        index.snapshot()
+    except OSError:
+        pass
+    monkeypatch.undo()
+    assert [stem for stem, _ in index.snapshot()] == ["sample_1", "sample_2"]
+
+
+def test_a_photo_removed_during_the_scan_does_not_stop_it(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from doggy.web import sidecar_index
+    for i in range(3):
+        _write(tmp_path, f"sample_{i}", {"reasons": ["fire"]})
+    scandir = os.scandir
+
+    class Listing(list):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def listed_then_gone(path):
+        with scandir(path) as entries:
+            found = Listing(SimpleNamespace(name=e.name, path=e.path, is_file=lambda: True,
+                                            stat=lambda p=e.path: os.stat(p)) for e in entries)
+        (tmp_path / "sample_1.json").unlink()
+        return found
+    monkeypatch.setattr(sidecar_index.os, "scandir", listed_then_gone)
+    index = SidecarIndex(tmp_path)
+    assert [stem for stem, _ in index.snapshot()] == ["sample_0", "sample_2"]

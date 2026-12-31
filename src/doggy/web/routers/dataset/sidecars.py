@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import threading
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
@@ -17,6 +16,7 @@ from typing import Iterator
 from fastapi import HTTPException
 from fastapi import status as http_status
 
+from doggy.reaction.dataset_prune import sidecar_writes
 from doggy.web.sidecar_index import SidecarIndex
 
 # Human verdicts the review page can attach to a sample. "dog" = a real dog is
@@ -76,18 +76,19 @@ def sidecar_or_404(dataset_dir: str, name: str) -> tuple[str, Path]:
     return safe, side
 
 
-_writing = threading.Lock()
-
-
 @contextmanager
 def editing(side: Path, index: SidecarIndex) -> Iterator[dict]:
     """Read a sidecar, let the caller change it, write it back if it changed.
     One edit at a time: a cloud pass applying results must not write back
-    over an answer given in between. Nothing is written when the caller
+    over an answer given in between, and the clean-up must not delete a photo
+    that is getting its label. Nothing is written when the caller
     raises. The index is told, because an in-place write doesn't move the
     directory's mtime."""
-    with _writing:
-        raw = side.read_text()
+    with sidecar_writes:
+        try:
+            raw = side.read_text()
+        except FileNotFoundError:  # cleaned up since the caller looked
+            raise not_found() from None
         meta = json.loads(raw)
         yield meta
         changed = json.dumps(meta)

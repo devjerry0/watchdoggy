@@ -12,23 +12,27 @@ while the page was open). So the index is event-driven and keeps bulk work
 off request threads:
 
 - In-process writers (labeling/batch endpoints) call ``upsert(stem)`` after
-  editing a sidecar in place: one stat + one parse, inserted by bisect.
+  editing a sidecar in place: one stat + one parse.
 - A directory mtime change (a frame captured, a sample pruned) triggers a
-  NAMES-ONLY sync: readdir without stat, then stat + parse only new names
-  and drop vanished ones.
+  NAMES-ONLY sync: list the names, then stat + parse only new ones and drop
+  vanished ones.
+- Both only note what changed. The next reader folds all of it into one new
+  list, so 20,000 deleted photos cost one pass and not 20,000 list copies
+  (Dec 2026: minutes at 0.4 FPS after a clean-up at 136k photos).
 - The full re-stat of everything (startup build, then daily, or after
   ``invalidate()``) runs on a background thread at BACKGROUND_NICE when
-  ``start()`` was called; request threads never run it, and while it is
-  building they simply see the previous (or empty) snapshot.
+  ``start()`` was called. Readers wait for the first build; during a later
+  one they get the rows as they stand.
 """
 from __future__ import annotations
 
-import bisect
 import json
 import logging
 import os
 import threading
 import time
+from contextlib import suppress
+from operator import itemgetter
 from pathlib import Path
 from typing import Callable
 # Bound at import: tests that fake ``threading.Thread`` to run serve()'s
@@ -42,16 +46,31 @@ _PREFIX = "sample_"
 _FULL_RESCAN_SECONDS = 24 * 3600.0
 _REFRESH_POLL_SECONDS = 5.0
 
-Entry = tuple[tuple[int, int], "dict | None"]
+_ROW_KEYS = ("wall_time", "reasons", "event_id", "labeled_at", "auto_label", "disputed",
+             "human_boxes")
+
+Entry = tuple[tuple[int, int], dict]
+
+
+def _row(meta: dict) -> dict:
+    """What the listings, the counts and the clean-up read. Whole sidecars
+    took 660 MB at 136k photos, these rows 140. A frame a person judged
+    keeps everything: there are few, and their boxes are looked at."""
+    if meta.get("human_label"):
+        return meta
+    row = {key: meta[key] for key in _ROW_KEYS if key in meta}
+    if "prelabels" in meta:
+        row["prelabels"] = None  # the big model has looked
+    return row
 
 
 def _parse(path: str) -> dict | None:
     # A sidecar that fails to parse is skipped, not fatal -- capture may be
     # mid-write; the next mtime bump re-parses it.
     try:
-        with open(path, encoding="utf-8") as fh:
-            return json.load(fh)
-    except (OSError, ValueError):
+        with open(path, "rb") as fh:
+            return _row(json.loads(fh.read()))
+    except (OSError, ValueError, AttributeError):
         return None
 
 
@@ -61,6 +80,7 @@ class SidecarIndex:
     def __init__(self, dataset_dir: Path | str) -> None:
         self._dir = Path(dataset_dir)
         self._lock = threading.Lock()
+        self._scanning = threading.Lock()  # one full scan at a time
         self._cache: dict[str, Entry] = {}
         # Bumps whenever the index content changes. Consumers key derived
         # aggregates (chip counts, byte totals) on this, so a warm request
@@ -68,15 +88,16 @@ class SidecarIndex:
         # amplified by GIL contention with the inference thread, was what
         # kept the pages slow even after parse caching.
         self._generation = 0
-        # Sorted by stem; kept incrementally (bisect), rebuilt only by a
-        # full scan. ``_stems`` mirrors ``_snapshot`` for the bisect keys.
+        # Sorted by stem. Readers iterate it outside the lock, so it is
+        # replaced whole and never changed in place.
         self._snapshot: list[tuple[str, dict]] = []
-        self._stems: list[str] = []
+        # Rows that differ from _snapshot, for the next reader (None = gone).
+        self._changed: dict[str, dict | None] = {}
         self._sizes: dict[str, int] = {}  # every sample_* file name -> bytes
         self._dir_mtime_ns: int | None = None
         self._full_scanned_at = 0.0
         self._dirty = True
-        self._building = False
+        self._built = threading.Event()
         self._refresher: _Thread | None = None
         self._stop = threading.Event()
 
@@ -102,47 +123,53 @@ class SidecarIndex:
     def _refresh_loop(self, ready: Callable[[list[tuple[str, dict]]], None] | None = None) -> None:
         lower_thread_priority(BACKGROUND_NICE)
         while not self._stop.is_set():
-            with self._lock:
-                due = (self._dirty or time.monotonic() - self._full_scanned_at
-                       >= _FULL_RESCAN_SECONDS)
-                if due:
-                    self._building = True
-            if due:
+            try:
+                self._run_full_scan()
+            except Exception:  # a vanished file mid-scan must not kill the thread
+                logging.getLogger("doggy").exception("sidecar index: full scan failed; retrying next tick")
+            self._built.set()  # also after a failure: nobody waits for good
+            if ready and not self._dirty:
                 try:
-                    self._run_full_scan()
-                except Exception:  # a vanished file mid-scan must not kill the thread
-                    logging.getLogger("doggy").exception("sidecar index: full scan failed; retrying next tick")
-                finally:
-                    with self._lock:
-                        self._building = False
-                if ready and not self._dirty:
-                    try:
-                        ready(self.snapshot())
-                    except Exception:
-                        logging.getLogger("doggy").exception("sidecar index: the first-snapshot task failed")
-                    ready = None
+                    ready(self.snapshot())
+                except Exception:
+                    logging.getLogger("doggy").exception("sidecar index: the first-snapshot task failed")
+                ready = None
             self._stop.wait(_REFRESH_POLL_SECONDS)
 
     def _run_full_scan(self) -> None:
-        # The scan itself holds the lock (single writer, simple invariants);
-        # it is only ever slow on the background thread, where the priority
-        # is already lowered.
-        with self._lock:
-            dir_mtime = self._dir_mtime()
-            changed = self._full_scan()
-            self._full_scanned_at = time.monotonic()
+        """Scan everything if it is due. The slow part runs without the lock,
+        so readers and label saves don't wait for the daily one."""
+        with self._scanning:
+            if not (self._dirty or time.monotonic() - self._full_scanned_at
+                    >= _FULL_RESCAN_SECONDS):
+                return
             self._dirty = False
-            self._dir_mtime_ns = dir_mtime
-            if changed:
-                self._rebuild_all()
+            try:
+                dir_mtime = self._dir_mtime()
+                cache, sizes = self._full_scan()
+            except Exception:
+                self._dirty = True
+                raise
+            with self._lock:
+                before, self._cache, self._sizes = self._cache, cache, sizes
+                for stem, entry in list(cache.items()):  # _refresh_one can drop one
+                    if before.get(stem) is not entry:
+                        self._changed[stem] = entry[1]
+                        if stem in before:  # maybe edited again while the scan ran
+                            self._refresh_one(stem)
+                for stem in before.keys() - cache.keys():  # gone, or just created
+                    self._changed[stem] = None
+                    self._refresh_one(stem)
+                self._publish()
+                self._dir_mtime_ns = dir_mtime
+                self._full_scanned_at = time.monotonic()
 
     # -- public API ----------------------------------------------------------
 
     def invalidate(self) -> None:
         """Force a full re-stat (ops / restores). Runs on the refresher when
         started, inline on the next snapshot() otherwise."""
-        with self._lock:
-            self._dirty = True
+        self._dirty = True
 
     def upsert(self, stem: str) -> None:
         """An in-process writer edited (or created) ``stem``'s sidecar: refresh
@@ -159,31 +186,30 @@ class SidecarIndex:
         """The snapshot with ITS generation, for callers that cache numbers
         made from it: reading the two apart can file old rows under a new
         generation."""
+        if self._refresher is not None:
+            self._built.wait()
+        else:
+            self._run_full_scan()
         with self._lock:
-            if self._building:
-                # refresher is mid-build: don't double it
-                return self._snapshot, self._generation
+            # Read BEFORE the work: a file landing mid-way moves it again and
+            # forces the next call to sync.
             dir_mtime = self._dir_mtime()
-            full_due = (self._dirty or time.monotonic() - self._full_scanned_at
-                        >= _FULL_RESCAN_SECONDS)
-            if full_due and self._refresher is None:
-                lower_thread_priority(WEB_WORKER_NICE)
-                changed = self._full_scan()
-                self._full_scanned_at = time.monotonic()
-                self._dirty = False
-                if changed:
-                    self._rebuild_all()
-            elif not full_due and dir_mtime != self._dir_mtime_ns:
+            if dir_mtime != self._dir_mtime_ns:
                 lower_thread_priority(WEB_WORKER_NICE)
                 self._sync_names()
-            # Record the mtime seen BEFORE the work: a file landing mid-way
-            # moves it again and forces the next call to sync.
-            self._dir_mtime_ns = dir_mtime
+                self._dir_mtime_ns = dir_mtime
+            self._publish()
             return self._snapshot, self._generation
 
+    def sizes(self) -> dict[str, int]:
+        """Bytes of every sample_* file (frames + sidecars; thumbs live in
+        their own subdirectory) by name, as of the last snapshot()."""
+        with self._lock:
+            return dict(self._sizes)
+
     def sample_bytes(self) -> int:
-        """Total size of every sample_* file (frames + sidecars; thumbs live in
-        their own subdirectory), maintained incrementally by the scans."""
+        """Total size of every sample_* file, maintained incrementally by the
+        scans."""
         self.snapshot()
         return sum(self._sizes.values())
 
@@ -195,130 +221,90 @@ class SidecarIndex:
         except OSError:
             return None
 
-    def _rebuild_all(self) -> None:
-        self._generation += 1
-        items = sorted(self._cache.items())
-        self._stems = [stem for stem, (_, meta) in items if meta is not None]
-        self._snapshot = [(stem, meta) for stem, (_, meta) in items
-                          if meta is not None]
-
-    def _set_entry(self, stem: str, meta: dict | None) -> None:
-        """Insert/replace/remove one snapshot row in sorted position.
-        Copy-on-write: snapshot() hands out the list object itself and
-        callers iterate it outside the lock, so the published list is never
-        mutated in place -- a new list replaces it (O(n) copy, ~52k refs,
-        sub-millisecond; far cheaper than the re-sort it replaced)."""
-        i = bisect.bisect_left(self._stems, stem)
-        present = i < len(self._stems) and self._stems[i] == stem
-        if meta is None:
-            if not present:
-                return
-            self._stems = self._stems[:i] + self._stems[i + 1:]
-            self._snapshot = self._snapshot[:i] + self._snapshot[i + 1:]
-        elif present:
-            rows = list(self._snapshot)
-            rows[i] = (stem, meta)
-            self._snapshot = rows
-        else:
-            self._stems = self._stems[:i] + [stem] + self._stems[i:]
-            self._snapshot = self._snapshot[:i] + [(stem, meta)] + self._snapshot[i:]
+    def _publish(self) -> None:
+        """Fold every noted change into one new list: one pass, however many
+        there are."""
+        if not self._changed:
+            return
+        rows = [row for row in self._snapshot if row[0] not in self._changed]
+        rows += [(stem, meta) for stem, meta in self._changed.items() if meta is not None]
+        rows.sort(key=itemgetter(0))
+        self._snapshot, self._changed = rows, {}
         self._generation += 1
 
-    def _refresh_one(self, stem: str) -> bool:
-        """Stat + parse one sidecar (or drop it if gone). True when changed."""
+    def _forget(self, name: str) -> None:
+        self._sizes.pop(name, None)
+        stem = name.removesuffix(_SUFFIX)
+        if stem != name and self._cache.pop(stem, None) is not None:
+            self._changed[stem] = None
+
+    def _refresh_one(self, stem: str) -> None:
+        """Stat + parse one sidecar, or drop it if it is gone. One caught
+        mid-write is dropped too, which leaves its name unknown: the next
+        directory change reads it again."""
         path = self._dir / f"{stem}{_SUFFIX}"
         try:
             stat = path.stat()
         except OSError:
-            gone = stem in self._cache
-            self._cache.pop(stem, None)
-            self._sizes.pop(path.name, None)
-            if gone:
-                self._set_entry(stem, None)
-            return gone
+            self._forget(path.name)
+            return
         key = (stat.st_mtime_ns, stat.st_size)
-        self._sizes[path.name] = stat.st_size
         cached = self._cache.get(stem)
         if cached is not None and cached[0] == key:
-            return False
+            return
         meta = _parse(str(path))
+        if meta is None:
+            self._forget(path.name)
+            return
+        self._sizes[path.name] = stat.st_size
         self._cache[stem] = (key, meta)
-        self._set_entry(stem, meta)
-        return True
+        self._changed[stem] = meta
 
-    def _full_scan(self) -> bool:
+    def _sync_names(self) -> None:
+        """Directory mtime moved (add/delete): list the names WITHOUT stat,
+        then stat + parse only names we have never seen and drop names that
+        vanished. In-place edits are the writers' job (upsert)."""
+        try:
+            listed = os.listdir(self._dir)
+        except FileNotFoundError:
+            listed = []
+        names = set(listed)
+        for name in [n for n in self._sizes if n not in names]:
+            self._forget(name)
+        for name in [n for n in listed if n not in self._sizes and n.startswith(_PREFIX)]:
+            path = self._dir / name
+            if name.endswith(_SUFFIX):
+                self._refresh_one(name[:-len(_SUFFIX)])
+            elif path.is_file():
+                with suppress(FileNotFoundError):  # cleaned up this moment
+                    self._sizes[name] = path.stat().st_size
+
+    def _full_scan(self) -> tuple[dict[str, Entry], dict[str, int]]:
         """Stat every sample_* entry; re-parse sidecars whose (mtime, size)
-        moved. The startup build and the daily safety net."""
-        if not self._dir.is_dir():
-            changed = bool(self._cache)
-            self._cache, self._sizes = {}, {}
-            return changed
-        fresh: dict[str, Entry] = {}
+        moved. The startup build and the daily safety net. Runs WITHOUT the
+        lock and changes nothing itself."""
+        cache: dict[str, Entry] = {}
         sizes: dict[str, int] = {}
-        changed = False
+        if not self._dir.is_dir():
+            return cache, sizes
         with os.scandir(self._dir) as entries:
             for entry in entries:
                 name = entry.name
                 if not name.startswith(_PREFIX) or not entry.is_file():
                     continue
-                stat = entry.stat()
+                try:
+                    stat = entry.stat()
+                except FileNotFoundError:  # cleaned up while the scan runs
+                    continue
+                if name.endswith(_SUFFIX):
+                    stem = name[:-len(_SUFFIX)]
+                    key = (stat.st_mtime_ns, stat.st_size)
+                    cached = self._cache.get(stem)
+                    if cached is None or cached[0] != key:
+                        meta = _parse(entry.path)
+                        if meta is None:
+                            continue  # unknown, as in _refresh_one: read again later
+                        cached = (key, meta)
+                    cache[stem] = cached
                 sizes[name] = stat.st_size
-                if not name.endswith(_SUFFIX):
-                    continue
-                stem = name[:-len(_SUFFIX)]
-                key = (stat.st_mtime_ns, stat.st_size)
-                cached = self._cache.get(stem)
-                if cached is not None and cached[0] == key:
-                    fresh[stem] = cached
-                    continue
-                fresh[stem] = (key, _parse(entry.path))
-                changed = True
-        changed = changed or len(fresh) != len(self._cache)
-        self._cache, self._sizes = fresh, sizes
-        return changed
-
-    def _sync_names(self) -> bool:
-        """Directory mtime moved (add/delete): readdir WITHOUT stat, then stat
-        + parse only names we have never seen and drop names that vanished.
-        In-place edits are the writers' job (upsert)."""
-        if not self._dir.is_dir():
-            changed = bool(self._cache)
-            self._cache, self._sizes = {}, {}
-            if changed:
-                self._rebuild_all()
-            return changed
-        seen: set[str] = set()
-        changed = False
-        with os.scandir(self._dir) as entries:
-            for entry in entries:
-                name = entry.name
-                if not name.startswith(_PREFIX):
-                    continue
-                seen.add(name)
-                if name in self._sizes:
-                    continue  # known file: no stat
-                if not entry.is_file():
-                    continue
-                stat = entry.stat()
-                if name.endswith(_SUFFIX):
-                    stem = name[:-len(_SUFFIX)]
-                    meta = _parse(entry.path)
-                    if meta is None:
-                        # Caught mid-write (capture writes the sidecar right
-                        # after the jpg): leave it unknown so the NEXT
-                        # directory change re-stats and re-parses it, rather
-                        # than caching "unparseable" until the daily rescan.
-                        continue
-                    self._cache[stem] = ((stat.st_mtime_ns, stat.st_size), meta)
-                    self._set_entry(stem, meta)
-                    changed = True
-                self._sizes[name] = stat.st_size
-        for name in list(self._sizes):
-            if name not in seen:
-                del self._sizes[name]
-                if name.endswith(_SUFFIX):
-                    stem = name[:-len(_SUFFIX)]
-                    self._cache.pop(stem, None)
-                    self._set_entry(stem, None)
-                    changed = True
-        return changed
+        return cache, sizes

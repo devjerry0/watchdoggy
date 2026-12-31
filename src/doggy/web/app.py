@@ -80,13 +80,10 @@ def create_app(settings: Settings, runtime: RuntimeSettings,
                dataset: DatasetCapture | None = None,
                save_env: Callable[..., object] = save_tunables,
                index_refresh: bool = True) -> FastAPI:
-    # `dataset` is unused since the web layer reads sidecars via the shared
-    # SidecarIndex; the parameter stays so the composition root's (and the
-    # tests') call shape is stable.
-    _ = dataset
-    # One index for every dataset/training view: per-request re-parsing of
-    # thousands of sidecars is what made those pages take ~10s on the Pi.
-    sidecar_index = SidecarIndex(settings.dataset_dir)
+    # One index for every dataset/training view and the photo clean-up:
+    # per-request re-parsing of thousands of sidecars is what made those pages
+    # take ~10s on the Pi.
+    sidecar_index = dataset.index if dataset else SidecarIndex(settings.dataset_dir)
     if index_refresh:
         # Cold build (~15s at 50k sidecars) and the daily re-stat happen on
         # a low-priority thread, never on a request; tests pass False so a

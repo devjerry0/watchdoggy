@@ -2,14 +2,16 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import time
 from pathlib import Path
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
 import cv2
 import numpy as np
 
 from doggy.core.config import TunableSettings
+from doggy.core.priority import BACKGROUND_NICE, lower_thread_priority
 from doggy.core.runtime import RuntimeSettings
 from doggy.reaction.capture_policy import CapturePolicy, too_dark
 from doggy.reaction.dataset_prune import prune
@@ -17,6 +19,9 @@ from doggy.reaction.clips import ClipBuffer
 from doggy.reaction.hub import DogCaught
 from doggy.vision.analysis import FrameAnalysis
 from doggy.vision.detection import Detection
+
+if TYPE_CHECKING:
+    from doggy.web.sidecar_index import SidecarIndex
 
 log = logging.getLogger("doggy")
 
@@ -27,8 +32,7 @@ log = logging.getLogger("doggy")
 CONTEXT_WINDOW = 12.0
 CONTEXT_SPACING = 2.0
 CONTEXT_MAX_FRAMES = 6
-# The cap prune stats every sample_* file (~95k at 47k frames): once a day
-# is plenty for a 12 GB cap that grows ~40 MB/day (user-decided).
+# Once a day is plenty for photos that grow ~40 MB/day (user-decided).
 PRUNE_INTERVAL_SECONDS = 24 * 3600.0
 
 
@@ -59,20 +63,21 @@ class DatasetCapture:
     - nothing happened for an hour (periodic negatives).
 
     CapturePolicy decides WHEN to sample; this class owns the storage.
-    Storage is capped; oldest samples are pruned. Frames never leave the Pi.
-    Single-threaded: both entry points run on the detect thread.
+    Storage is capped; a background thread prunes the oldest samples. Frames
+    never leave the Pi. Both entry points run on the detect thread.
     """
 
     def __init__(self, dataset_dir: Path, cap_bytes: int, runtime: RuntimeSettings,
+                 index: SidecarIndex,
                  clock: Callable[[], float] = time.monotonic,
                  wall_clock: Callable[[], float] = time.time,
                  prune_interval: float = PRUNE_INTERVAL_SECONDS) -> None:
         self._dir = Path(dataset_dir)
         self._cap = cap_bytes
-        # The cap prune stats every sample_* file (2-4s of Pi CPU, felt as
-        # an FPS dip); once per interval, not per save. 0 = every save (tests).
-        self._prune_interval = prune_interval
+        self.index = index  # shared with the dashboard; the clean-up reads it
+        self._prune_interval = prune_interval  # 0 = every save (tests)
         self._next_prune_at = 0.0
+        self._pruner: threading.Thread | None = None
         # For the hub path: fires arrive without cfg, so the enabled decision
         # is read at the fire moment (the ClipService pattern).
         self._runtime = runtime
@@ -145,6 +150,7 @@ class DatasetCapture:
         try:
             self._dir.mkdir(parents=True, exist_ok=True)
             stem = self._stem()
+            self._start_prune(stem)  # before the write, which fails on a full card
             sidecar: dict = {"wall_time": self._wall(), "reasons": reasons}
             if event_id:
                 sidecar["event_id"] = event_id
@@ -152,17 +158,27 @@ class DatasetCapture:
                 sidecar["detections"] = detections
             write_image(stem)
             (self._dir / f"{stem}.json").write_text(json.dumps(sidecar))
-            self._prune()
         except OSError:
             # A full/failing SD card must never crash the detect loop.
             log.exception("dataset: failed to save %s", what)
 
-    def _prune(self) -> None:
+    def _start_prune(self, before: str) -> None:
+        """The clean-up runs on its own thread: at 136k photos it stopped
+        detection for about a minute (Dec 2026)."""
         now = self._clock()
-        if now < self._next_prune_at:
+        if now < self._next_prune_at or (self._pruner and self._pruner.is_alive()):
             return
         self._next_prune_at = now + self._prune_interval
-        prune(self._dir, self._cap)
+        self._pruner = threading.Thread(target=self._prune, args=(before,),
+                                        name="dataset-prune", daemon=True)
+        self._pruner.start()
+
+    def _prune(self, before: str) -> None:
+        lower_thread_priority(BACKGROUND_NICE)
+        try:
+            prune(self._dir, self._cap, self.index, before)
+        except Exception:
+            log.exception("dataset: the clean-up failed; the next one is in a day")
 
     def stats(self) -> dict:
         """Sample count, byte usage, and per-reason tallies for the dashboard."""

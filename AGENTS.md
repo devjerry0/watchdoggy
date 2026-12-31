@@ -86,15 +86,16 @@ learnings here (e.g. via /ce-compound). Keep entries terse; cite code paths.
   `index.upsert(stem)` after an in-place sidecar edit (one stat+parse); a
   directory-mtime change (capture/prune) triggers a names-only readdir
   that stats/parses only new names; the full re-stat runs once a DAY (or
-  `invalidate()`). Prune runs once a day (`PRUNE_INTERVAL_SECONDS`).
+  `invalidate()`). Prune runs once a day (`PRUNE_INTERVAL_SECONDS`), on its
+  own thread since 2026-12-31.
   Rule: anything in the web process that edits a sidecar in place MUST
   `upsert(stem)` -- an in-place write does not move the dir mtime, and the
   daily net is the only other catch. The cold build + daily re-stat run on
   `SidecarIndex.start()`'s daemon thread at nice 15 (never on a request);
   heavy aggregate loops call `core.priority.lower_thread_priority(10)`
   first (Linux per-thread nice, sticks for the worker's life -- fine, the
-  dashboard must never outrun the detector). Snapshot rows are bisect-
-  inserted, not re-sorted. Tests build apps with
+  dashboard must never outrun the detector). Changed
+  rows are noted and folded into one new list by the next reader. Tests build apps with
   `create_app(..., index_refresh=False)` (synchronous index); the index
   binds `threading.Thread` at import because test_api_serve fakes it to run
   serve()'s uvicorn threads inline. `api_frames` still walks all sidecars
@@ -139,8 +140,8 @@ learnings here (e.g. via /ce-compound). Keep entries terse; cite code paths.
   in `app.py` that reads a tunable at construction (retention, clip
   window, log level) must read the merged settings.json value:
   `settings.model_copy(update=tunables.model_dump())`. (c) `SidecarIndex`
-  hands out its snapshot list and readers iterate it outside the lock, so
-  incremental updates are COPY-ON-WRITE; the refresher thread must catch
+  hands out its snapshot list and readers iterate it outside the lock, so a
+  published list is never changed in place (a new one replaces it); the refresher thread must catch
   everything (its first exception handler had a NameError -- the test
   `test_refresher_survives_a_scan_exception` guards it). (d) Nightly jobs
   run TWO cloud phases; Pi-side wait wrappers = 2 x CLOUD_JOB_CEILING.
@@ -459,6 +460,29 @@ learnings here (e.g. via /ce-compound). Keep entries terse; cite code paths.
   sends `frame-ancestors 'none'`: inside another site's frame a click carries
   the dashboard's own `Origin`. That rules out embedding it, for example in a
   Home Assistant panel.
+- **2026-12-31 — At 136k photos the clean-up stopped detection for about a
+  minute and slowed it for almost four more.** `prune` ran on the detect loop
+  and opened every sidecar to see what is labeled; then the index copied its
+  whole list once per deleted photo. Now `DatasetCapture` starts the clean-up
+  on a nice-15 thread, and it asks the shared `SidecarIndex` (made in
+  `app.py`, `dataset.index`) what is labeled and how big the files are, so it
+  opens only the sidecars of photos about to go. Keep these: (a) the last
+  look at a sidecar and the deletion happen under
+  `dataset_prune.sidecar_writes`, which `sidecars.editing` also holds, so a
+  label can't arrive in between. Code that edits a sidecar goes through
+  `editing`. (b) A sidecar that exists and can't be read keeps its photo: a
+  power cut during a label write leaves it empty. (c) Only photos older than
+  the one being saved go: a newer one may still wait for its sidecar. (d) The
+  clean-up starts before the write, because a full card fails the write.
+  (e) Index rows of frames no person judged hold only `_ROW_KEYS`; read the
+  file for boxes.
+- **2026-12-31 — Polars and SQLite were measured for the photo index and left
+  out.** On a Mac at 136k photos Polars counts in 2 ms (Python about 200 ms)
+  and its table takes 12 MB, but it adds 150 MB to the install and changes
+  uv.lock, and a start still has to open every file. A SQLite copy of the
+  index would cut the CPU of the start-up scan to about a third; it is a
+  second copy of the labels to keep right, for a scan that runs once per
+  start.
 - **2026-12-31 — A streaming response must yield even when it has nothing to
   send.** Starlette drops a viewer who left only between two yields. Right
   after a restart no picture comes, so `/stream.mjpg` kept the slots of pages

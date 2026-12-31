@@ -99,3 +99,48 @@ def test_batch_clears_auto_labels_the_jury_no_longer_vouches_for(tmp_path):
     assert {f["name"] for f in unlabeled} == {"sample_1", "sample_4"}  # index upserted
     assert c.post("/api/dataset/apply-cloud-results", json={
         "clear_auto": "sample_1"}).status_code == 422
+
+
+def _vanish_after_the_check(monkeypatch, side):
+    """The clean-up removes the photo between the look and the edit."""
+    from pathlib import Path
+    is_file = Path.is_file
+
+    def then_it_goes(path):
+        found = is_file(path)
+        if path == side and found:
+            path.unlink()
+        return found
+    monkeypatch.setattr(Path, "is_file", then_it_goes)
+
+
+def test_a_photo_cleaned_up_meanwhile_does_not_stop_the_batch(tmp_path, monkeypatch):
+    c, _, ddir = _client(tmp_path)
+    _seed_full(ddir, "sample_1")
+    _seed_full(ddir, "sample_2")
+    _vanish_after_the_check(monkeypatch, ddir / "sample_1.json")
+    d = c.post("/api/dataset/apply-cloud-results", json={
+        "auto_verdicts": {"sample_1": "dog", "sample_2": "dog"}}).json()
+    assert d["auto_verdicts"] == 1 and d["missing"] == 1
+
+
+def test_labeling_a_photo_cleaned_up_meanwhile_says_not_found(tmp_path, monkeypatch):
+    c, _, ddir = _client(tmp_path)
+    _seed_full(ddir, "sample_1")
+    _vanish_after_the_check(monkeypatch, ddir / "sample_1.json")
+    assert c.post("/api/dataset/autolabel",
+                  json={"name": "sample_1", "verdict": "dog"}).status_code == 404
+
+
+def test_deleting_everything_waits_for_a_label_being_saved(tmp_path):
+    import threading
+    from doggy.reaction.dataset_prune import sidecar_writes
+    c, _, ddir = _client(tmp_path)
+    _seed_full(ddir, "sample_1")
+    clearing = threading.Thread(target=lambda: c.post("/api/dataset/clear"))
+    with sidecar_writes:                      # a save has read the file
+        clearing.start()
+        clearing.join(0.5)
+        (ddir / "sample_1.json").write_text("{}")
+    clearing.join(10)
+    assert not list(ddir.glob("sample_*"))
