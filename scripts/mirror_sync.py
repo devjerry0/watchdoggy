@@ -31,6 +31,7 @@ UPLOAD_CHUNK_MAX_FILES = 2000
 # photos deletes about 94,000 files. Its rate is not measured yet: the sync
 # prints it.
 DELETE_WORKERS = 32
+DELETE_SLICE = 1000  # handed to the threads at once; 94,000 took 200 MB
 PROGRESS_EVERY_S = 10
 CHUNK_RETRIES = 5
 CHUNK_RETRY_WAIT_S = 20
@@ -103,7 +104,11 @@ def _remove_from_mirror(volume, names: list[str]) -> list[str]:
         for attempt in range(CHUNK_RETRIES):
             if attempt:
                 time.sleep(CHUNK_RETRY_WAIT_S)
-            left = [n for n, ok in zip(left, pool.map(gone, left)) if not ok]
+            still = []
+            for start in range(0, len(left), DELETE_SLICE):
+                part = left[start:start + DELETE_SLICE]
+                still += [n for n, ok in zip(part, pool.map(gone, part)) if not ok]
+            left = still
             if not left:
                 break
     return left

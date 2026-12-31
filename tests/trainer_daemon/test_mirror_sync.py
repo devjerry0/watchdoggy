@@ -64,6 +64,20 @@ def test_many_cloud_copies_are_deleted_at_once(folder):
     volume.meet = True
     mirror_sync.sync_mirror(volume, folder)
     assert len(_photos(volume)) == 80 - len(gone)
+    listed = json.loads((folder / ".upload-manifest.json").read_text())
+    assert not {photo.name for photo in gone} & listed.keys()   # none is tried again
+
+
+def test_a_long_list_is_deleted_in_slices(folder, monkeypatch):
+    monkeypatch.setattr(mirror_sync, "DELETE_SLICE", 7)
+    volume = FakeVolume()
+    mirror_sync.sync_mirror(volume, folder)
+    gone = sorted(folder.glob("*.jpg"))[:40]
+    for photo in gone:
+        photo.unlink()
+    volume.broken = {mirror_sync.mirror_key(gone[i].name) for i in (3, 20)}
+    mirror_sync.sync_mirror(volume, folder)
+    assert len(_photos(volume)) == 42 and volume.broken <= volume.files
 
 
 def test_a_copy_that_could_not_be_deleted_is_tried_again_next_time(folder):

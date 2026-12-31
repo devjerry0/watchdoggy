@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from doggy.reaction import dataset_duplicates as duplicates
+from doggy.reaction import dataset_prune
 from doggy.reaction.capture_policy import DEDUP_HAMMING_FLOOR, dhash_gray, hamming
 from doggy.reaction.dataset_duplicates import FINGERPRINTS, remove_duplicates
 from doggy.web.routers.dataset.sidecars import editing
@@ -90,6 +91,47 @@ def test_photos_that_are_never_removed(tmp_path, other):
     _add(tmp_path, 101, _scene(), **other)
     _run(tmp_path)
     assert _left(tmp_path) == [100, 101]
+
+
+def test_only_an_older_photo_makes_another_one_a_repeat(tmp_path):
+    _add(tmp_path, 101, _scene(), human_label="empty")
+    _run(tmp_path)                             # the newer one has its record first
+    _add(tmp_path, 100, _scene())
+    _run(tmp_path)
+    assert _left(tmp_path) == [100, 101]
+
+
+def test_a_photo_that_may_still_get_its_label_is_not_looked_at(tmp_path):
+    _add(tmp_path, 100, _scene())
+    _add(tmp_path, 101, _scene())
+    remove_duplicates(tmp_path, SidecarIndex(tmp_path), "sample_101")
+    assert _left(tmp_path) == [100, 101]
+
+
+def test_no_label_can_be_saved_between_the_last_look_and_the_deletion(tmp_path, monkeypatch):
+    _add(tmp_path, 100, _scene())
+    _add(tmp_path, 101, _scene())
+    held, delete = [], duplicates.delete_sample
+    monkeypatch.setattr(duplicates, "delete_sample", lambda photo: (
+        held.append(dataset_prune.sidecar_writes.locked()), delete(photo))[1])
+    _run(tmp_path)
+    assert held == [True] and not dataset_prune.sidecar_writes.locked()
+
+
+def test_a_full_card_still_loses_the_repeats_already_found(tmp_path, monkeypatch):
+    for n in (100, 101, 102):
+        _add(tmp_path, n, _scene())
+    _add(tmp_path, 103, _scene(1))
+    add = duplicates._Kept.add
+
+    def full(self, photo, code):
+        if self.count:
+            raise OSError("the card is full")
+        add(self, photo, code)
+    monkeypatch.setattr(duplicates._Kept, "add", full)
+    with pytest.raises(OSError):
+        _run(tmp_path)
+    assert _left(tmp_path) == [100, 103]
 
 
 def test_a_photo_a_person_judged_can_be_the_one_that_stays(tmp_path):

@@ -27,7 +27,7 @@ from doggy.reaction.capture_policy import (
     DEDUP_HAMMING_FLOOR,
     dhash_gray,
 )
-from doggy.reaction.dataset_prune import delete_sample, sidecar_writes
+from doggy.reaction.dataset_prune import LET_OTHERS_IN, delete_sample, sidecar_writes
 
 if TYPE_CHECKING:
     from doggy.web.sidecar_index import SidecarIndex
@@ -43,7 +43,8 @@ LOOK_BACK = 400        # only the newest photos with a matching hash
 PACE_SECONDS = 0.02
 # Deleted in groups: every change to the folder makes an open page list it.
 BATCH = 500
-# Photos of a sound, or of a visit the user answered, are never removed.
+# Photos saved for the sound itself, or marked by the user, are never removed.
+# Later photos of the same visit can be.
 _EXEMPT = {*DEDUP_EXEMPT_REASONS, "user_marked_fp"}
 # The verdicts the jury gives; a photo with another one repeats nothing.
 _CODES = {"dog": 1, "person": 2, "empty": 3}
@@ -133,6 +134,7 @@ def _delete(found: list[tuple[Path, Path, str]]) -> tuple[int, int]:
             if _still_repeats(photo, kept, label):
                 freed += delete_sample(photo)
                 removed += 1
+        time.sleep(LET_OTHERS_IN)
     return removed, freed
 
 
@@ -161,7 +163,11 @@ def remove_duplicates(dataset_dir: Path, index: SidecarIndex, before: str) -> No
                 if older is not None and _alike(photo, _fingerprint(twin)):
                     found.append((image, twin, label))
                 else:
-                    kept.add(photo, code)
+                    try:
+                        kept.add(photo, code)
+                    except OSError:
+                        _delete(found)  # makes room for the next clean-up
+                        raise
             if len(found) == BATCH or done == len(todo):
                 removed, freed = _delete(found)
                 log.info("dataset: removed %d duplicate photos, freed %d MB "

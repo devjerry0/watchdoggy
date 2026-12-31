@@ -160,12 +160,15 @@ def test_the_auto_sample_is_stable_and_sized_by_the_job(mirror):
     assert len(bigger) == 8 and first < bigger
 
 
-def test_near_duplicate_autos_do_not_use_up_the_sample(mirror):
+@pytest.mark.parametrize("label", [{"auto_label": {"verdict": "empty"}},
+                                   {"auto_label": {"verdict": "dog"}, "x_dogs": [[8, 8, 32, 32]]}],
+                         ids=["empty", "dog"])
+def test_near_duplicate_autos_do_not_use_up_the_sample(mirror, label):
     same = [f"sample_{T0 + n * MINUTE}" for n in range(3)]
     for stem in same:
-        mirror.add(stem, seed=7, auto_label={"verdict": "empty"})
+        mirror.add(stem, seed=7, **label)
     for n in range(3, 6):
-        mirror.add(f"sample_{T0 + n * MINUTE}", auto_label={"verdict": "empty"})
+        mirror.add(f"sample_{T0 + n * MINUTE}", **label)
     mirror.build(sample_size=4)
     train = mirror.stems("train")
     assert len(train) == 4 and len(train & set(same)) == 1

@@ -491,12 +491,13 @@ learnings here (e.g. via /ce-compound). Keep entries terse; cite code paths.
   The hash alone also pairs different people and different dogs. On 54,630
   real photos the rule removed 21,869 of 26,221 empty, 637 of 12,178 person
   and 3,089 of 16,231 dog. Never removed: photos with a human label, and
-  unlabeled, disputed or unreadable ones, and those saved for a sound or
-  marked by the user (`_EXEMPT`). This is the one case where a photo with an
+  unlabeled, disputed or unreadable ones, and those saved for the sound itself
+  or marked by the user (`_EXEMPT`); later photos of the same visit can go. This is the one case where a photo with an
   automatic label is deleted. `reaction/dataset_duplicates.py` runs on the
   clean-up thread before the storage limit and rests `PACE_SECONDS` after each
   photo, 45 minutes of rests in the first pass over 136k photos (its work is
-  6 minutes on a Mac, not measured on the Pi); a restart goes on where it stopped, from `dataset/.fingerprints` (784 bytes per kept photo).
+  6 minutes on a Mac, not measured on the Pi); a restart goes on where it
+  stopped, from `dataset/.fingerprints` (784 bytes per kept photo).
   Training has its own copy (`KeptFrames` in `kitchen_training/build.py`,
   used by `labeler.py` too) because the cloud container has no `doggy`
   package. Change both together:
