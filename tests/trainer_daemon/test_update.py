@@ -56,8 +56,12 @@ def test_pages_can_count_down_and_the_next_update_knows_the_time(appliance, monk
 
 
 def test_a_folder_the_app_may_not_read_does_not_break_the_status(tmp_path):
-    (tmp_path / "jobs").mkdir(mode=0)
-    assert update_progress(tmp_path / "jobs") is None
+    jobs_dir = tmp_path / "jobs"
+    jobs_dir.mkdir(mode=0)
+    try:
+        assert update_progress(jobs_dir) is None
+    finally:
+        jobs_dir.chmod(0o700)   # or pytest can't clean it up
 
 
 def test_a_rollback_ends_the_countdown_and_teaches_nothing(appliance):
