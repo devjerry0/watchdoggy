@@ -142,6 +142,7 @@ def test_prune_never_deletes_labeled_frames(tmp_path):
     c = _capture(tmp_path)
     d = Detection("dog", 0.5, (0, 0, 4, 4))
     c.on_frame(_img(1), _analysis(targets=[d]), 10.0, _cfg())
+    c._pruner.join()  # it has listed the photo as unlabeled: only the last look can save it
     labeled = sorted(_samples(tmp_path))[0]
     meta = _json.loads(labeled.read_text())
     meta["human_label"] = "dog"
@@ -149,7 +150,6 @@ def test_prune_never_deletes_labeled_frames(tmp_path):
     # Shrink the limit to nothing: every subsequent save prunes hard, and the
     # old blind oldest-first prune would have eaten the labeled frame first.
     c._card_percent = 0
-    c._pruner.join()
     c.on_frame(_img(2), _analysis(targets=[d]), 25.0, _cfg())
     c._pruner.join()
     c.on_frame(_img(3), _analysis(targets=[d]), 40.0, _cfg())
