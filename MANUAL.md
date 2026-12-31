@@ -234,7 +234,12 @@ The defaults come from benchmarks at this project's exact training settings:
   ("epoch-wise double descent", Nakkiran et al. 2020). Stopping early on
   the small exam quit before it. Batch 128 also halves the weight updates
   per epoch, so 120 epochs gives about as many updates as the September
-  run that was still improving when it ended. A run costs about $6.
+  run that was still improving when it ended.
+- **The price grows with the photos.** A run costs about $1 plus $1.60 per
+  million images trained (photos times epochs). That was $6.66 with 32,000
+  photos and $15.21 with 80,000. A run that would pass the 10-hour limit gets
+  fewer epochs, which on an L40S starts at about 89,000 photos. The estimate
+  for a run therefore stops growing at about $20.
 
 Starting each run from the deployed model can generalize slightly worse
 than training fresh on everything (Ash and Adams 2020). The first run after
@@ -324,11 +329,16 @@ jobs and says so, both beside this month's cost and in the refused job's history
 entry. Self-updates still run (they come from GitHub), and cloud
 jobs resume by themselves when the billing cycle resets.
 
+Before every cloud job the trainer estimates its cost from the photos on the
+device, the epochs, the copies and the GPU. It skips a job that the credit left
+does not cover. An automatic job is tried again after a later labeling pass,
+once there is enough credit. A job you started yourself has to be started
+again.
+
 Modal requires a payment method on file before it runs any GPU job, even
-inside the free credits. The trainer's stop works between jobs, so a run
-that starts just under the limit can still finish a few dollars over it;
-setting a workspace spending limit in Modal's own billing settings is a
-good backstop.
+inside the free credits. Setting a workspace spending limit in Modal's own
+billing settings is a good backstop. Modal stops a run at that limit and its
+result is lost, so keep the limit at or above the monthly credits set here.
 
 ## It maintains itself
 

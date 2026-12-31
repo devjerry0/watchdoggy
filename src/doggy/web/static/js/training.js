@@ -75,7 +75,7 @@ function drawSpend() {
   const out = b.billed_cost > 0 || b.metered_cost >= credit, share = credit ? Math.min(100, b.metered_cost / credit * 100) : 100;
   put($("#spend"), `<h2 class="title num">$${b.metered_cost.toFixed(2)} this month</h2>
     <div class="meter" role="img" aria-label="$${b.metered_cost.toFixed(2)} of $${credit} used" style="margin:16px 0"><i style="width:${share}%"></i></div>
-    <p>${b.billed_cost > 0 ? `$${b.billed_cost.toFixed(2)} of it was billed to you.` : `It comes out of $${credit} of free credit, so you have paid nothing.`} ${out ? "Cloud jobs are stopped: no credit is left." : "Cloud jobs stop when the credit runs out."}</p>
+    <p>${b.billed_cost > 0 ? `$${b.billed_cost.toFixed(2)} of it was billed to you.` : `It comes out of $${credit} of free credit, so you have paid nothing.`} ${out ? "Cloud jobs are stopped: no credit is left." : "A job is skipped when the credit left doesn’t cover it."}</p>
     <p class="quiet small" style="margin-top:8px">Checked ${ago(b.fetched_at)}.</p>`);
 }
 
@@ -93,7 +93,7 @@ function drawPhotos() {
 // ---- what happened ----
 function headline(j) {
   const done = j.status === "done", text = j.detail || "";
-  if (j.status === "refused") return [`${KIND[j.kind] || j.kind} did not start`, text];
+  if (j.status === "refused") return [`${KIND[j.kind] || j.kind} did not start`, text.replace(/^refused: ./, m => m.at(-1).toUpperCase())];
   if (j.status === "failed") return [`${KIND[j.kind] || j.kind} stopped`, text];
   if (!done) return [`${KIND[j.kind] || j.kind}`, j.status === "running" ? "Running now." : "Waiting to start."];
   if (j.kind === "train") {
@@ -141,7 +141,7 @@ const val = k => k === "train_days" ? days(d.settings.train_interval_hours) : k 
   : k === "augment" ? {true: "auto", false: "off"}[d.settings.augment] || d.settings.augment : d.settings[k];
 const blocks = () => [
   {rows: [
-    {is: "act", k: "train", l: "Start a training", d: "It learns from every labeled photo. It takes a few hours and costs a few dollars of credit."},
+    {is: "act", k: "train", l: "Start a training", d: "It learns from every labeled photo. It takes a few hours and uses your free credit."},
     {is: "act", k: "prelabel", l: "Label new photos with the models", d: "They answer the clear ones, so fewer are left for you."},
     {is: "more", l: "More to start", rows: [{is: "act", k: "labeler", l: "Train the labeling model", d: "The big model that answers photos. Rarely needed."}, {is: "act", k: "update", l: "Check for a software update"}]}]},
   {h: "By itself", rows: [
@@ -170,7 +170,7 @@ async function start(kind, params) {
   } catch (e) { toast(`Not started. ${why(e)}`); }
 }
 const ACTS = {
-  train: () => ask("Start a training?", d.billing ? `You have used $${d.billing.metered_cost.toFixed(2)} of $${d.settings.monthly_credits} this month.` : "It runs in the cloud and uses your free credit.", "Start", () => start("train")),   // it uses the recipe saved here
+  train: () => ask("Start a training?", d.billing ? `You have used $${d.billing.metered_cost.toFixed(2)} of $${d.settings.monthly_credits} this month.${d.last_train?.summary?.cost_usd ? ` The last training cost $${d.last_train.summary.cost_usd.toFixed(2)}.` : ""} It is skipped if the credit left doesn’t cover it.` : "It runs in the cloud and uses your free credit.", "Start", () => start("train")),   // it uses the recipe saved here
   prelabel: () => start("prelabel"),
   update: () => start("update"),
   labeler: () => {

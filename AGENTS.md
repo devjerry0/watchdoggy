@@ -489,6 +489,19 @@ learnings here (e.g. via /ce-compound). Keep entries terse; cite code paths.
   index would cut the CPU of the start-up scan to about a third; it is a
   second copy of the labels to keep right, for a scan that runs once per
   start.
+- **2026-12-31 — Every cloud job's cost is estimated before it starts, and a
+  job the credits left don't cover is skipped (user-decided).** The Dec 29
+  training started with $13.75 left, needed about $16, finished all 120 epochs
+  and was stopped at Modal's spend limit before anything reached the volume.
+  The Pi's log ends in "ended without a result"; the reason ("has exceeded its
+  spend limit") is on the last line, from the `collect` call. `runs.job_cost`
+  counts the labeled photos on the device: $1 plus $1.60 per million images
+  trained on an L40S, plus 10%, which came out 8 to 27% above the last five
+  runs. The caps in `runs.py` mirror `kitchen_training/hygiene.py` (the
+  trainer's environment can't import it); a test compares them. `fit_epochs` starts cutting epochs at about 89k training photos (it
+  assumes 350 img/s; the Dec 29 run did over 550), so the estimate stops at
+  about $20. A skipped automatic job is written as `refused` once a day.
+  `cost_usd` of a run can miss its last cents: Modal's billing lags.
 - **2026-12-31 — A streaming response must yield even when it has nothing to
   send.** Starlette drops a viewer who left only between two yields. Right
   after a restart no picture comes, so `/stream.mjpg` kept the slots of pages

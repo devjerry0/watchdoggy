@@ -8,7 +8,7 @@ from trainer_daemon.billing import credit_refusal, write_billing
 from trainer_daemon.clock import sync_clock
 from trainer_daemon.env import JOBS_DIR, STALE_RUNNING, log
 from trainer_daemon.queue import jobs, synthesize_job, write_result
-from trainer_daemon.runs import RUNNERS
+from trainer_daemon.runs import RUNNERS, job_cost
 
 
 def _pipeline_alive() -> bool:
@@ -61,7 +61,7 @@ def main() -> int:
         log("nothing to do")
         return 0
 
-    refusal = credit_refusal(job["kind"])
+    refusal = credit_refusal(job["kind"], job_cost(job))
     if refusal is not None:
         log(f"job {job['id']} {refusal}")
         # "refused" (not "failed"): no-credits must never masquerade as
