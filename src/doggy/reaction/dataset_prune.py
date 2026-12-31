@@ -31,6 +31,9 @@ KEEP_FREE_BYTES = 3 * 1024 ** 3
 # Held for one sidecar edit (sidecars.editing) or one deletion, so a label
 # can't arrive between the last look at a photo and its removal.
 sidecar_writes = threading.Lock()
+# A thread that frees a lock and takes it again at once keeps everyone else
+# out: a label being saved would wait for the whole clean-up.
+LET_OTHERS_IN = 0.002
 
 
 def _has_label(meta: dict) -> bool:
@@ -85,6 +88,7 @@ def prune(dataset_dir: Path, cap_bytes: int, index: SidecarIndex, before: str) -
             if _may_delete(image.with_suffix(".json")):
                 total -= delete_sample(image)
                 deleted += 1
+        time.sleep(LET_OTHERS_IN)
     log.info("dataset: clean-up deleted %d unlabeled photos in %.1fs",
              deleted, time.monotonic() - started)
     if total > limit:
