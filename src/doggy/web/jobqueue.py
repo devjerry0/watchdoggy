@@ -142,8 +142,6 @@ def _bounded_ints(body: dict, bounds: dict) -> dict:
 
 
 def _read_json(path: Path) -> dict | None:
-    if not path.is_file():
-        return None
     try:
         return json.loads(path.read_text())
     except (OSError, ValueError):
