@@ -123,14 +123,20 @@ is a closed loop that lives on the appliance:
    stronger uncertainty signal than any single score. A brightness failsafe
    skips lights-off frames, and a perceptual-hash check drops near-duplicates
    of dogless scenes, so neither darkness nor a long cooking session can
-   flood the queue. Frames containing a dog are never thinned: on a fixed
+   flood the queue. This check never skips a frame with a dog: on a fixed
    camera the unchanging background dominates the hash, so distinct dog
    moments look alike to it.
 
-   Once a day a clean-up runs in the background. Photos use up to 15 GB, and
-   3 GB of the card always stay free, which fits a 32 GB card. Above the
-   limit the oldest unlabeled photos go first. The limit never deletes a
-   labeled photo; the log warns when labeled photos alone are over it.
+   Once a day a clean-up runs in the background. It first removes
+   near-duplicates: a photo goes when an older one has the same label, almost
+   the same hash, and no spot in the picture that changed. Only photos the
+   models labeled can go this way. Photos you labeled, disputed ones and those
+   of a visit that played the sound stay. The first clean-up of a large
+   collection takes an hour or more and continues after a restart. Then the storage
+   limit applies: photos use up to 15 GB, and 3 GB of the card always stay
+   free, which fits a 32 GB card. Above the limit the oldest unlabeled photos
+   go first. The limit never deletes a labeled photo; the log warns when
+   labeled photos alone are over it.
 2. **Machine labeling, weekly.** A cloud pass runs once a week (at 2am by
    default): a large model (yolo26x) draws `·x` boxes for every new frame,
    and a **two-model
@@ -160,7 +166,8 @@ is a closed loop that lives on the appliance:
 4. **Train.** Every two weeks (configurable), right after a labeling pass
    and only once at least 1,000 frames have been labeled since the last run
    (yours and the jury's together), the trainer sends one job to a Modal
-   cloud GPU: label fusion, near-duplicate pruning of dogless frames,
+   cloud GPU: label fusion, the same near-duplicate check on the
+   models' labels,
    training, frame-level evaluation scored the way the alarm fires,
    NCNN export, and a robustness stress test (blur, darkness, overexposure,
    compression, camera shift). Auto-labeled frames train but never enter

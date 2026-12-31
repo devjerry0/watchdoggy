@@ -13,6 +13,7 @@ from fastapi import status as http_status
 
 from doggy.core.config import Settings
 from doggy.events.store import EventStore
+from doggy.reaction.dataset_duplicates import FINGERPRINTS
 from doggy.reaction.dataset_prune import sidecar_writes
 from doggy.web.sidecar_index import SidecarIndex
 from doggy.web.routers.dataset.sidecars import (
@@ -277,6 +278,7 @@ def build_router(settings: Settings, event_store: EventStore,
             if p.is_file():
                 with sidecar_writes:  # or a label being saved writes its file again
                     p.unlink(missing_ok=True)  # the clean-up may be deleting too
+        (d / FINGERPRINTS).unlink(missing_ok=True)
         return {"ok": True}
 
     return router

@@ -171,6 +171,14 @@ def test_near_duplicate_autos_do_not_use_up_the_sample(mirror):
     assert len(train) == 4 and len(train & set(same)) == 1
 
 
+def test_an_auto_that_repeats_a_hand_frame_is_left_out(mirror):
+    hand, auto = _stem("train", T0), f"sample_{T0 + 10 * MINUTE}"
+    mirror.add(hand, seed=7, human_label="empty")
+    mirror.add(auto, seed=7, auto_label={"verdict": "empty"})
+    mirror.build()
+    assert mirror.stems("train") == {hand}
+
+
 def test_data_yaml_keeps_the_80_coco_names(mirror):
     import yaml
     stats = mirror.build()

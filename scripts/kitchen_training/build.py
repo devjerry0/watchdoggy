@@ -12,15 +12,20 @@ from kitchen_training.fusion import fuse
 from kitchen_training.perturb import TRAIN_VARIANTS, train_variants
 
 # Near-duplicate control (train split only; the exam is never thinned):
-# a cooking session yields dozens of frames of the same scene. NON-DOG
-# frames only: on a fixed camera the static background dominates the hash,
-# and measured on this corpus every Hamming floor from 2 to 6 collides
-# half or more of the DISTINCT dog frames (a small dog is a handful of
-# bits). Dogs are the scarce class and are never dropped; negatives are
-# abundant and safely thinned. Human-labeled frames are written first so
-# a human frame is never dropped in favor of an auto.
+# a cooking session yields dozens of frames of the same scene. A frame is a
+# duplicate when an earlier one has the same label, a hash closer than
+# DEDUP_HAMMING_FLOOR, and no block of a 32x24 thumbnail that differs by more
+# than MAX_BLOCK_CHANGE gray levels. On a fixed camera the background
+# dominates the hash, so the hash alone also dropped other people and other
+# dogs; the blocks catch a dog-sized change, which makes the check safe for
+# dogs too. Frames a person labeled are written first and never dropped.
+# The same rule removes photos on the Pi (doggy.reaction.dataset_duplicates).
+# This is a copy because the cloud container has no doggy package;
+# tests/kitchen_training/test_near_duplicates.py fails when the two differ.
 DEDUP_HAMMING_FLOOR = 6
-DEDUP_VERDICTS = {"person", "empty", "no_dog"}
+MAX_BLOCK_CHANGE = 15
+LOOK_BACK = 400  # only the latest frames with a matching hash
+_THUMB = (32, 24)
 _DHASH_SIDE = 8
 
 # Human labels outvote the jury's in the loss -- standard pseudo-label
@@ -59,22 +64,45 @@ def _split(stem: str, meta: dict, is_auto: bool) -> str:
     return split_for(stem)
 
 
-def _dhash(image) -> int:
+def fingerprint(image) -> tuple:
+    """(64-bit difference hash, 32x24 gray thumbnail) of a frame."""
     import cv2
     import numpy as np
-    small = cv2.resize(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY),
-                       (_DHASH_SIDE + 1, _DHASH_SIDE),
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    small = cv2.resize(gray, (_DHASH_SIDE + 1, _DHASH_SIDE),
                        interpolation=cv2.INTER_AREA)
     bits = small[:, 1:] > small[:, :-1]
-    return int(np.packbits(bits).tobytes().hex(), 16)
+    return (np.uint64(int(np.packbits(bits).tobytes().hex(), 16)),
+            cv2.resize(gray, _THUMB, interpolation=cv2.INTER_AREA).ravel())
 
 
-def _near_duplicate(image, seen: list[int]) -> bool:
-    h = _dhash(image)
-    if any((h ^ s).bit_count() < DEDUP_HAMMING_FLOOR for s in seen):
-        return True
-    seen.append(h)
-    return False
+class KeptFrames:
+    """The train frames so far, for the near-duplicate check. About 780 bytes
+    a frame. np.bitwise_count needs numpy 2, which the image has: its
+    opencv-python (4.12 or newer) requires it."""
+
+    def __init__(self, room: int) -> None:
+        import numpy as np
+        self._count = 0
+        self._hashes = np.zeros(room, np.uint64)
+        self._thumbs = np.zeros((room, _THUMB[0] * _THUMB[1]), np.uint8)
+        self._labels = np.zeros(room, np.uint8)
+        self._numbers: dict[str, int] = {}  # verdict -> its number in _labels
+
+    def add(self, frame: tuple, verdict: str) -> None:
+        i = self._count
+        self._hashes[i], self._thumbs[i] = frame
+        self._labels[i] = self._numbers.setdefault(verdict, len(self._numbers) + 1)
+        self._count += 1
+
+    def has_twin(self, frame: tuple, verdict: str) -> bool:
+        import numpy as np
+        n, (own_hash, thumb) = self._count, frame
+        alike = np.flatnonzero(
+            (np.bitwise_count(self._hashes[:n] ^ own_hash) < DEDUP_HAMMING_FLOOR)
+            & (self._labels[:n] == self._numbers.get(verdict, 0)))[-LOOK_BACK:]
+        change = np.abs(self._thumbs[alike].astype(np.int16) - thumb)
+        return bool((change.max(axis=1, initial=0) <= MAX_BLOCK_CHANGE).any())
 
 
 def augment_mode(augment: bool | str, verdicted: int) -> str:
@@ -173,7 +201,7 @@ def build(run_dir: Path, augment: bool | str = False) -> dict:
 
     stats = _new_stats()
     source_counters = {"hand": "hand_boxed", "fallback": "fallback"}
-    seen_hashes: list[int] = []
+    kept = KeptFrames(len(samples))
     # Humans first: with dedup active, a human-labeled frame must never be
     # the one dropped when an auto near-duplicate exists.
     ordered = sorted(samples, key=lambda s: not s[2].get("human_label"))
@@ -193,10 +221,12 @@ def build(run_dir: Path, augment: bool | str = False) -> dict:
             stats[source_counters[source]] += 1
         is_auto = not meta.get("human_label")
         split = _split(stem, meta, is_auto)
-        if (split == "train" and verdict in DEDUP_VERDICTS
-                and _near_duplicate(image, seen_hashes)):
-            stats["dedup_dropped"] += 1
-            continue
+        if split == "train":
+            frame = fingerprint(image)
+            if is_auto and kept.has_twin(frame, verdict):
+                stats["dedup_dropped"] += 1
+                continue
+            kept.add(frame, verdict)
         stats["auto_labeled"] += is_auto
         _write_frame(dataset_dir, stem, lines, mode, stats, split,
                      human=not is_auto, image=image, data=data)

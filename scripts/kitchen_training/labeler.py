@@ -20,7 +20,7 @@ import time
 import traceback
 from pathlib import Path
 
-from kitchen_training.build import DEDUP_VERDICTS, _dhash, _near_duplicate, _split
+from kitchen_training.build import KeptFrames, _split, fingerprint
 from kitchen_training.config import (EVAL_CONF_FLOOR, IMAGE_SIZE, LABELER_TAG,
                                      PRELABEL_CONF, PRELABEL_MODEL, RUNS,
                                      STOCK_PRELABEL_MODEL, device, duration,
@@ -129,7 +129,7 @@ def build_dataset(run_dir: Path, sample_size: int = AUTO_SAMPLE_SIZE) -> dict:
              "sources": {}, "exam": exam, "exam_guard_dropped": guard_dropped,
              "hand_no_box": 0, "auto_no_box": 0, "dedup_dropped": 0,
              "unreadable": 0}
-    seen: list[int] = []
+    kept = KeptFrames(len(samples))
     # Exam frames go to val as they are; hand train frames get the copies
     # and seed the near-duplicate check, so an auto never repeats one.
     jobs = ([(s, "val") for s in hand if s[0] in exam_set]
@@ -147,8 +147,7 @@ def build_dataset(run_dir: Path, sample_size: int = AUTO_SAMPLE_SIZE) -> dict:
         if split == "val":
             _write(dataset_dir, "val", stem, lines, data, 0, stats)
             continue
-        if verdict in DEDUP_VERDICTS:
-            seen.append(_dhash(image))
+        kept.add(fingerprint(image), verdict)
         _write(dataset_dir, "train", stem, lines, data, LABELER_HUMAN_COPIES, stats)
         stats["hand"] += 1
         stats["human_copies"] += LABELER_HUMAN_COPIES
@@ -166,9 +165,11 @@ def build_dataset(run_dir: Path, sample_size: int = AUTO_SAMPLE_SIZE) -> dict:
         if lines is None:
             stats["auto_no_box"] += 1
             continue
-        if verdict in DEDUP_VERDICTS and _near_duplicate(image, seen):
+        frame = fingerprint(image)
+        if kept.has_twin(frame, verdict):
             stats["dedup_dropped"] += 1
             continue
+        kept.add(frame, verdict)
         stats["sources"][source] = stats["sources"].get(source, 0) + 1
         _write(dataset_dir, "train", stem, lines, data, 0, stats)
         stats["auto"] += 1
