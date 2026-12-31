@@ -13,15 +13,21 @@
 # "Re-pick WiFi node" button creates REPICK; this then scans, locks the
 # profile to the strongest node broadcasting its SSID, and reconnects.
 #
+# 5 GHz: while the Pi is on 2.4 GHz (a router swap or reboot can land it
+# there), this looks for a usable 5 GHz node at start and every UPGRADE_CHECKS
+# checks, and moves the lock to it. A move that doesn't reach the gateway is
+# undone, and 5 GHz is left alone until netwatch restarts.
+#
 # Every INTERVAL seconds this pings the default gateway. While the gateway
 # stays unreachable it escalates, one step per threshold of failed checks:
 #   RADIO_CHECKS   toggle the WiFi radio (NetworkManager reconnects)
-#   UNLOCK_CHECKS  re-pick the node (the locked one may be gone)
+#   UNLOCK_CHECKS  re-pick another node (the locked one may be gone)
 #   RELOAD_CHECKS  reload the WiFi driver
 #   REBOOT_CHECKS  reboot
 # A reboot also needs the gateway to have answered once this boot and
 # MIN_UPTIME seconds of uptime, so a router that ignores ping or stays off for
-# hours causes at most one reboot. Every step that talks to the
+# hours causes at most one reboot. When a reboot is not allowed, the ladder
+# starts over: a Pi that boots before the router needs the later rounds. Every step that talks to the
 # WiFi stack runs in the background with a time limit, so a wedged driver
 # cannot stop the ladder from reaching the reboot.
 #
@@ -46,6 +52,7 @@ UNLOCK_CHECKS=${NETWATCH_UNLOCK_CHECKS:-18}      # ~6 min
 RELOAD_CHECKS=${NETWATCH_RELOAD_CHECKS:-27}      # ~9 min
 REBOOT_CHECKS=${NETWATCH_REBOOT_CHECKS:-36}      # ~12 min
 STATUS_CHECKS=${NETWATCH_STATUS_CHECKS:-30}      # ~10 min
+UPGRADE_CHECKS=${NETWATCH_UPGRADE_CHECKS:-180}   # ~1 hour
 MIN_UPTIME=${NETWATCH_MIN_UPTIME:-3600}
 DIR=${NETWATCH_DIR:-/var/log/doggy-netwatch}
 KEEP=${NETWATCH_KEEP:-30}
@@ -127,27 +134,70 @@ ensure_lock() {
   fi
 }
 
-# Lock the profile to the strongest node broadcasting its SSID (5 GHz first,
-# see MIN_5GHZ_DBM) and reconnect. Left to itself, NetworkManager joined the
-# weaker node in the first live test. With no scan result (a wedged driver), clear the lock and let
-# NetworkManager choose.
-repick_node() {
-  [ -n "$wifi_con" ] || return 0
-  local ssid best
+# best_node any|5ghz [excluded bssid]: scan and print the BSSID of the best
+# node broadcasting the profile's SSID. That is the strongest usable 5 GHz one
+# (see MIN_5GHZ_DBM), else, for "any", the strongest one.
+best_node() {
+  local ssid
   ssid=$(t 10 nmcli -e no -g 802-11-wireless.ssid connection show "$wifi_con" 2>/dev/null)
-  best=$(t 30 iw dev wlan0 scan 2>/dev/null | awk -v want="$ssid" -v min5="$MIN_5GHZ_DBM" '
+  t 30 iw dev wlan0 scan 2>/dev/null | awk -v want="$ssid" -v min5="$MIN_5GHZ_DBM" -v mode="$1" -v skip="${2:-}" '
     /^BSS /    { bss = substr($2, 1, 17) }
     /freq:/    { freq = $2 + 0 }
     /signal:/  { sig = $2 + 0 }
     /^\tSSID: / {
-      if (substr($0, 8) != want) next
+      if (substr($0, 8) != want || tolower(bss) == tolower(skip)) next
       if (freq > 4000 && sig >= min5 && (b5 == "" || sig > s5)) { b5 = bss; s5 = sig }
       if (any == "" || sig > sa) { any = bss; sa = sig }
     }
-    END        { print (b5 != "" ? b5 : any) }')
-  say 5 "re-pick: locking to ${best:-no node (empty scan), NetworkManager chooses}"
-  t 10 nmcli connection modify "$wifi_con" 802-11-wireless.bssid "$best" &&
+    END        { print (b5 != "" || mode == "5ghz" ? b5 : any) }'
+}
+
+# lock_to <bssid>: set the profile's node lock ("" clears it) and reconnect.
+# Never use nmcli's --temporary here: saving a netplan profile after a
+# temporary change made NetworkManager 1.52 delete it, which took the Pi
+# offline until a reboot (2026-12-26).
+lock_to() {
+  t 10 nmcli connection modify "$wifi_con" 802-11-wireless.bssid "$1" &&
     t 90 nmcli connection up "$wifi_con" >/dev/null
+}
+
+# repick_node [excluded bssid]: lock the profile to the best node and
+# reconnect. Left to itself, NetworkManager joined the weaker node in the first
+# live test. With no scan result (a wedged driver), clear the lock and let
+# NetworkManager choose.
+repick_node() {
+  [ -n "$wifi_con" ] || return 0
+  local best
+  best=$(best_node any "${1:-}")
+  say 5 "re-pick: locking to ${best:-no node (empty scan), NetworkManager chooses}"
+  lock_to "$best"
+}
+
+# After an outage the locked node is the suspect, so take any other one.
+repick_other_node() {
+  repick_node "$(t 10 nmcli -e no -g 802-11-wireless.bssid connection show "$wifi_con" 2>/dev/null)"
+}
+
+# On 2.4 GHz with a usable 5 GHz node in range: move there, or come back.
+move_to_5ghz() {
+  local freq best old
+  freq=$(t 5 iw dev wlan0 link 2>/dev/null | awk '/freq:/{print int($2); exit}')
+  [ -n "$freq" ] && [ "$freq" -lt 4000 ] || return 0
+  ensure_lock   # NetworkManager may have switched profile or node since
+  [ -n "$wifi_con" ] || return 0
+  old=$lock
+  best=$(best_node 5ghz)
+  [ -n "$best" ] || return 0
+  say 5 "on 2.4 GHz with a 5 GHz node in range: moving to $best (lock was ${old:-none})"
+  # A power cut mid-move is covered too: an outage re-pick skips the locked node.
+  if lock_to "$best" && ping -I wlan0 -c3 -W3 -w10 "$gw" >/dev/null 2>&1; then
+    lock=$best
+    say 5 "moved to 5 GHz. $(health)"
+  else
+    say 4 "5 GHz node $best did not reach the gateway: going back to ${old:-any node}"
+    MIN_5GHZ_DBM=0   # no node is this strong, so 5 GHz is no longer preferred
+    lock_to "$old"
+  fi
 }
 
 reload_driver() {
@@ -163,6 +213,8 @@ reload_driver() {
 gw=""; ever_up=0; failed=0; step=0; checks=0; incident=""
 self_sum=$(cksum <"$0" 2>/dev/null)
 wifi_con=$(wifi_profile); lock=""; lock_checked=0
+upgrade_at=0
+round=0   # value of $failed when the current round of the ladder began
 
 # A radio toggle cut short (netwatch killed between off and on) would leave
 # WiFi off for good, because NetworkManager remembers the radio state.
@@ -192,8 +244,12 @@ while :; do
     elif [ "$ever_up" -eq 0 ]; then
       say 6 "watching gateway $gw. $(health)"
     fi
-    ever_up=1; failed=0; step=0; incident=""
+    ever_up=1; failed=0; step=0; round=0; incident=""
     [ "$lock_checked" -eq 0 ] && ensure_lock
+    if [ "$checks" -ge "$upgrade_at" ]; then
+      upgrade_at=$((checks + UPGRADE_CHECKS))
+      move_to_5ghz
+    fi
     [ $((checks % STATUS_CHECKS)) -eq 0 ] && say 6 "ok gateway $gw lock ${lock:-none}. $(health)"
   else
     failed=$((failed + 1))
@@ -205,20 +261,23 @@ while :; do
     fi
 
     # Steps 1-3 also run on a boot where WiFi never came up; the reboot does not.
-    if [ "$step" -lt 1 ] && [ "$failed" -ge "$RADIO_CHECKS" ]; then
+    if [ "$step" -lt 1 ] && [ $((failed - round)) -ge "$RADIO_CHECKS" ]; then
       step=1
       say 3 "step 1: toggling the WiFi radio"
       ( t 15 nmcli radio wifi off; sleep 3; t 15 nmcli radio wifi on ) &
-    elif [ "$step" -lt 2 ] && [ "$failed" -ge "$UNLOCK_CHECKS" ]; then
+    elif [ "$step" -lt 2 ] && [ $((failed - round)) -ge "$UNLOCK_CHECKS" ]; then
       step=2
       say 3 "step 2: re-picking the WiFi node (lock was ${lock:-none})"
-      repick_node &
+      repick_other_node &
       lock=""; lock_checked=0
-    elif [ "$step" -lt 3 ] && [ "$failed" -ge "$RELOAD_CHECKS" ]; then
+    elif [ "$step" -lt 3 ] && [ $((failed - round)) -ge "$RELOAD_CHECKS" ]; then
       step=3
       say 3 "step 3: reloading the WiFi driver"
       reload_driver &
-    elif [ "$step" -lt 4 ] && [ "$failed" -ge "$REBOOT_CHECKS" ] && [ "$ever_up" -eq 1 ] && [ "$(uptime_s)" -ge "$MIN_UPTIME" ]; then
+    elif [ "$step" -lt 4 ] && [ $((failed - round)) -ge "$REBOOT_CHECKS" ] && { [ "$ever_up" -eq 0 ] || [ "$(uptime_s)" -lt "$MIN_UPTIME" ]; }; then
+      say 4 "still down and too early to reboot: starting the steps over"
+      step=0; round=$failed
+    elif [ "$step" -lt 4 ] && [ $((failed - round)) -ge "$REBOOT_CHECKS" ]; then
       step=4
       say 2 "step 4: rebooting"
       dump_journal "before reboot"

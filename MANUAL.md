@@ -31,6 +31,11 @@ on its own a little later.
 
 ![Weekly activity report, per-sound deterrence rates, and the soothing schedule](docs/watch-panels.png)
 
+The dashboard shows a banner when the Bluetooth speaker is disconnected, because
+alarms then play where nobody hears them. Turn the speaker on and the Pi
+reconnects by itself. With **Notify this device** on, you also get a
+notification while the dashboard is open.
+
 ## HTTPS (for push-to-talk and notifications)
 
 Browsers only allow the microphone and notifications on secure pages, so

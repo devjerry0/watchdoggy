@@ -294,6 +294,9 @@
   @media(prefers-reduced-motion:reduce){
     *,*::before,*::after{animation:none!important;transition:none!important}
   }
+  .banner{margin:0 0 1.1rem;padding:.8rem 1rem;border:1px solid var(--ember);border-radius:8px;
+          background:rgba(228,87,46,.14);color:var(--linen);font-size:.92rem;line-height:1.45}
+  .banner[hidden]{display:none}
   .menu{display:flex;gap:1.1rem;font-family:var(--mono);font-size:.66rem;
        text-transform:uppercase;letter-spacing:.18em;align-self:center}
   .menu a{color:var(--stone);text-decoration:none;padding-bottom:.15rem}
@@ -312,6 +315,7 @@
       <a href="/training">Training</a></nav>
     <div class="pill" id="statepill"><span class="dot"></span><span id="statetext">–</span></div>
   </header>
+  <div class="banner" id="speaker_banner" role="alert" hidden></div>
 
   <div class="grid">
     <div class="col-live">
@@ -474,7 +478,7 @@
         <details class="drawer">
           <summary>Notifications and display</summary>
           <div class="toggle">
-            <div><div class="t-label">Notify this device</div><div class="t-desc" id="notify_desc">Pops a notification on this device when something is caught. Works while the dashboard is open.</div></div>
+            <div><div class="t-label">Notify this device</div><div class="t-desc" id="notify_desc">Pops a notification on this device when something is caught or the speaker disconnects. Works while the dashboard is open.</div></div>
             <label class="switch"><input id="notify_enabled" type="checkbox" /><span class="track"></span></label>
           </div>
           <div class="toggle">
@@ -1362,6 +1366,27 @@ async function refreshSpeaker(){
   document.getElementById("speaker_volume_v").textContent = pct(d.volume);
 }
 
+// ---- Bluetooth speaker connection (/api/speaker) ----
+// Two polls in a row before the notification: a speaker that wakes up
+// reconnects within a poll. One notification per disconnect.
+let _speakerMisses = 0;
+async function refreshSpeakerLink(){
+  let d;
+  try { d = await (await fetch("/api/speaker")).json(); } catch(e){ return; }
+  const banner = document.getElementById("speaker_banner");
+  const bt = d.bluetooth;
+  if (!bt) return;   // no Bluetooth speaker, or BlueZ didn't answer this time
+  if (bt.connected){ _speakerMisses = 0; banner.hidden = true; return; }
+  const text = `${bt.name} is disconnected, so the dog can't hear the deterrent. `
+    + "Turn the speaker on and it reconnects by itself within a minute.";
+  if (banner.textContent !== text) banner.textContent = text;
+  banner.hidden = false;
+  _speakerMisses++;
+  if (_speakerMisses === 2 && notifyArmed()){
+    try { new Notification("Speaker disconnected", {body: text, tag: "watchdoggy-speaker"}); } catch(err){}
+  }
+}
+
 // ---- WiFi node (doggy-netwatch locks the Pi to one mesh node; see /api/wifi) ----
 async function refreshWifi(){
   let d;
@@ -1381,8 +1406,8 @@ async function repickWifi(){
   refreshWifi();
 }
 
-loadSounds(); loadEvents(); refreshStats(); refreshLab(); refreshSoothing(); refreshSpeaker(); refreshData(); refreshWifi();
-setInterval(refreshWifi, 30000);  // iw is cheap, but the detector owns the CPU
+loadSounds(); loadEvents(); refreshStats(); refreshLab(); refreshSoothing(); refreshSpeaker(); refreshData(); refreshWifi(); refreshSpeakerLink();
+setInterval(() => { refreshWifi(); refreshSpeakerLink(); }, 30000);  // both are cheap, but the detector owns the CPU
 setInterval(poll, 500); poll();
 setInterval(() => { loadEvents(); refreshStats(); refreshLab(); refreshSoothing(); refreshSpeaker(); refreshData(); }, 4000);
 </script>

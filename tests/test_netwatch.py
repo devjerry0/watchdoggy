@@ -32,7 +32,9 @@ STUBS = {
     "iw": (
         'case "$*" in\n'
         f'  *scan*) [ -f "$STUB/noscan" ] || printf "{SCAN}";;\n'
-        f'  *) printf "Connected to {NODE} (on wlan0)\\n\\tfreq: 5500.0\\n\\tsignal: -59 dBm\\n";;\n'
+        # on24: the Pi sits on 2.4 GHz until it reconnects with a lock to STRONG.
+        f'  *) f=5500.0; [ -f "$STUB/on24" ] && [ "$(cat "$STUB/active")" != "{STRONG}" ] && f=2412.0\n'
+        f'     printf "Connected to {NODE} (on wlan0)\\n\\tfreq: $f\\n\\tsignal: -59 dBm\\n";;\n'
         'esac'
     ),
     "vcgencmd": 'echo "throttled=0x0"',
@@ -48,9 +50,9 @@ STUBS = {
         '  *"802-11-wireless.bssid connection show"*) cat "$STUB/lock";;\n'
         '  *"802-11-wireless.ssid connection show"*) echo "home-net";;\n'
         '  *"-t -f TYPE,NAME connection show"*) printf "loopback:lo\\n802-11-wireless:home\\n";;\n'
-        '  *"connection modify home 802-11-wireless.bssid"*) echo "${@: -1}" > "$STUB/lock"; echo "nmcli $*" >> "$STUB/calls";;\n'
+        '  *"connection modify"*802-11-wireless.bssid*) echo "${@: -1}" > "$STUB/lock"; echo "nmcli $*" >> "$STUB/calls";;\n'
         '  "-t -f"*|"radio wifi") ;;\n'
-        '  *) echo "nmcli $*" >> "$STUB/calls"; [ -f "$STUB/hang" ] && case "$*" in *off*) exec >/dev/null 2>&1; echo $$ >> "$STUB/hung"; exec /bin/sleep 20;; esac;;\n'
+        '  *) echo "nmcli $*" >> "$STUB/calls"; case "$*" in *"connection up"*) cp "$STUB/lock" "$STUB/active";; esac; [ -f "$STUB/hang" ] && case "$*" in *off*) exec >/dev/null 2>&1; echo $$ >> "$STUB/hung"; exec /bin/sleep 20;; esac; true;;\n'
         'esac'
     ),
     "modprobe": (
@@ -62,7 +64,7 @@ STUBS = {
 }
 
 
-def run(tmp_path, pings, lock="", hang=False, repick=False, noscan=False, **env):
+def run(tmp_path, pings, lock="", hang=False, repick=False, noscan=False, on24=False, **env):
     script = tmp_path / "netwatch.sh"   # a copy: the self-update test edits it
     script.write_text(SCRIPT.read_text())
     stub = tmp_path / "bin"
@@ -74,8 +76,11 @@ def run(tmp_path, pings, lock="", hang=False, repick=False, noscan=False, **env)
     (stub / "ping_seq").write_text("".join(f"{r}\n" for r in pings))
     (stub / "calls").write_text("")
     (stub / "lock").write_text(lock + "\n" if lock else "")
+    (stub / "active").write_text((stub / "lock").read_text())
     if hang:
         (stub / "hang").write_text("")
+    if on24:
+        (stub / "on24").write_text("")
     if noscan:
         (stub / "noscan").write_text("")
     request = tmp_path / "wifi-repick.request"
@@ -136,6 +141,9 @@ def test_never_reboots_before_the_gateway_has_answered_once(tmp_path):
     assert "nmcli radio wifi off" in r["raw_calls"]   # the gentle steps still run
     # A boot onto a dead locked node still re-picks a live one.
     assert f"nmcli connection modify home 802-11-wireless.bssid {STRONG}" in r["raw_calls"]
+    # The steps start over while no reboot is allowed, and alternate the node.
+    assert r["raw_calls"].count("nmcli radio wifi off") == 2
+    assert f"nmcli connection modify home 802-11-wireless.bssid {NODE}" in r["raw_calls"]
     assert len(r["incidents"]) == 1 and "DOWN" in r["incidents"][0].read_text()
 
 
@@ -212,3 +220,39 @@ def test_exits_cleanly_when_its_script_changes_so_systemd_loads_the_update(tmp_p
     assert r["exit_code"] == 0
     assert "changed on disk" in r["out"]
     assert r["pings_left"] == ["0", "0", "0"]   # left right after the edit
+
+
+def test_moves_a_24ghz_lock_to_the_5ghz_node_once(tmp_path):
+    # pings: the gateway check, then the check that the move worked, then two more
+    r = run(tmp_path, [0, 0, 0, 0], lock="ba:cf:84:1f:d7:b1", on24=True, NETWATCH_UPGRADE_CHECKS="1")
+    assert r["lock"] == STRONG
+    assert "moved to 5 GHz" in r["out"]
+    # One move, and never --temporary (NetworkManager drops the profile).
+    assert r["raw_calls"][1:] == [
+        f"nmcli connection modify home 802-11-wireless.bssid {STRONG}",
+        "nmcli connection up home"]
+
+
+def test_a_failed_move_returns_to_the_old_node_and_is_not_retried(tmp_path):
+    r = run(tmp_path, [0, 1, 0, 0, 0], lock="ba:cf:84:1f:d7:b1", on24=True, NETWATCH_UPGRADE_CHECKS="1")
+    assert r["lock"] == "ba:cf:84:1f:d7:b1"
+    assert r["raw_calls"].count("nmcli connection up home") == 2   # there and back
+    assert "did not reach the gateway" in r["out"]
+
+
+def test_an_outage_repick_skips_the_locked_node(tmp_path):
+    # nmcli prints the lock in upper case, iw prints nodes in lower case.
+    r = run(tmp_path, [0] + [1] * 7, lock=STRONG.upper())
+    assert r["lock"] == NODE
+
+
+def test_stays_on_5ghz_without_scanning_for_a_better_node(tmp_path):
+    r = run(tmp_path, [0, 0, 0], lock=NODE, NETWATCH_UPGRADE_CHECKS="1")
+    assert r["lock"] == NODE
+    assert "nmcli connection up home" not in r["raw_calls"]
+
+
+def test_stays_on_24ghz_when_no_5ghz_node_is_usable(tmp_path):
+    r = run(tmp_path, [0, 0], lock="ba:cf:84:1f:d7:b1", on24=True, NETWATCH_MIN_5GHZ_DBM="-40")
+    assert r["lock"] == "ba:cf:84:1f:d7:b1"
+    assert "nmcli connection up home" not in r["raw_calls"]
