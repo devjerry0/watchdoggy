@@ -126,9 +126,10 @@ def test_prune_deletes_oldest_past_cap(tmp_path):
     d = Detection("dog", 0.5, (0, 0, 4, 4))
     c.on_frame(_img(), _analysis(targets=[d]), 10.0, _cfg())
     c._pruner.join()
+    c.index.invalidate()  # that clean-up may have seen half a file
     c.on_frame(_img(1), _analysis(targets=[d]), 25.0, _cfg())
     c._pruner.join()
-    # With a 1-byte cap every save prunes all OLDER samples; only sidecars
+    # With no room every save prunes all OLDER samples; only sidecars
     # without their jpg would be a bug, so assert pairs stay consistent.
     jpgs = sorted(tmp_path.glob("sample_*.jpg"))
     sides = _samples(tmp_path)
@@ -142,6 +143,9 @@ def test_prune_never_deletes_labeled_frames(tmp_path):
     c = _capture(tmp_path)
     d = Detection("dog", 0.5, (0, 0, 4, 4))
     c.on_frame(_img(1), _analysis(targets=[d]), 10.0, _cfg())
+    c._pruner.join()
+    c.index.invalidate()  # that clean-up may have seen half a file
+    c.index.snapshot()    # unlabeled in the list now: only the last look can save it
     labeled = sorted(_samples(tmp_path))[0]
     meta = _json.loads(labeled.read_text())
     meta["human_label"] = "dog"
@@ -149,7 +153,6 @@ def test_prune_never_deletes_labeled_frames(tmp_path):
     # Shrink the limit to nothing: every subsequent save prunes hard, and the
     # old blind oldest-first prune would have eaten the labeled frame first.
     c._card_percent = 0
-    c._pruner.join()
     c.on_frame(_img(2), _analysis(targets=[d]), 25.0, _cfg())
     c._pruner.join()
     c.on_frame(_img(3), _analysis(targets=[d]), 40.0, _cfg())
